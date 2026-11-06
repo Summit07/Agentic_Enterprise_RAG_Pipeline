@@ -4,10 +4,12 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from docx import Document as DocxDocument
+from langsmith import traceable
 
 SUPPORTED = {".pdf", ".txt", ".md", ".docx"}
 
 
+@traceable(name="document_loader", run_type="parser")
 def load_file(path: Path) -> list[Document]:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
@@ -21,6 +23,7 @@ def load_file(path: Path) -> list[Document]:
     raise ValueError(f"Unsupported file type: {suffix}")
 
 
+@traceable(name="document_chunker", run_type="parser")
 def chunk_documents(docs: Iterable[Document]) -> list[Document]:
     splitter = RecursiveCharacterTextSplitter(chunk_size=900, chunk_overlap=120, add_start_index=True)
     return splitter.split_documents(list(docs))

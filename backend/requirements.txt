@@ -12,6 +12,7 @@ langchain-tavily==0.2.18
 langchain-pinecone==0.2.13
 langchain-text-splitters==1.1.2
 
+langsmith==0.14.17
 pinecone==7.3.0
 openai==3.3.1
 

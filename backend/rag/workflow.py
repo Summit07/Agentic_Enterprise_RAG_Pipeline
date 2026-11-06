@@ -1,4 +1,5 @@
 import logging
+import uuid
 from typing import Literal
 from langchain_openai import ChatOpenAI
 from langchain_tavily import TavilySearch
@@ -8,10 +9,12 @@ try:
     from backend.core.config import get_settings
     from backend.rag.state import AgentState, RouteDecision, EvidenceGrade
     from backend.rag.vectorstore import get_retriever
+    from backend.services.observability import get_run_trace_url
 except ImportError:
     from core.config import get_settings
     from rag.state import AgentState, RouteDecision, EvidenceGrade
     from rag.vectorstore import get_retriever
+    from services.observability import get_run_trace_url
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -223,6 +226,7 @@ agent_graph = build_graph()
 
 
 def ask(question: str):
+    run_id = uuid.uuid4()
     initial: AgentState = {
         "question": question,
         "current_query": question,
@@ -236,5 +240,21 @@ def ask(question: str):
         "trace": [],
         "citations": [],
     }
-    return agent_graph.invoke(initial)
+    config = {
+        "run_id": run_id,
+        "run_name": "Enterprise_IT_Support_Agent",
+        "tags": ["agentic-rag", "it-support", "enterprise-copilot", settings.app_env],
+        "metadata": {
+            "app_name": settings.app_name,
+            "environment": settings.app_env,
+            "question": question,
+            "openai_model": settings.openai_model,
+            "embedding_model": settings.embedding_model,
+            "top_k": settings.top_k,
+        },
+    }
+    result = agent_graph.invoke(initial, config=config)
+    result["run_id"] = str(run_id)
+    result["trace_url"] = get_run_trace_url(str(run_id))
+    return result
 

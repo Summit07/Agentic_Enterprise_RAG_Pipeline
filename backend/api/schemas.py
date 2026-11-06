@@ -64,6 +64,16 @@ class ChatResponse(BaseModel):
         description="Optimized query used for knowledge base retrieval after query rewrite (or original query)",
         json_schema_extra={"example": "How do I configure corporate VPN on macOS AnyConnect SSO?"},
     )
+    run_id: Optional[str] = Field(
+        default=None,
+        description="LangSmith unique run trace identifier",
+        json_schema_extra={"example": "b1a2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d"},
+    )
+    trace_url: Optional[str] = Field(
+        default=None,
+        description="Direct link to view execution trace in LangSmith dashboard",
+        json_schema_extra={"example": "https://smith.langchain.com/public/.../r"},
+    )
 
 
 class IngestResponse(BaseModel):
@@ -118,6 +128,21 @@ class HealthResponse(BaseModel):
         description="Application version",
         json_schema_extra={"example": "1.0.0"},
     )
+    langsmith_enabled: bool = Field(
+        default=False,
+        description="Whether LangSmith observability tracing is active",
+        json_schema_extra={"example": True},
+    )
+    langsmith_project: Optional[str] = Field(
+        default=None,
+        description="Active LangSmith project name",
+        json_schema_extra={"example": "enterprise-it-support-rag"},
+    )
+    langsmith_url: Optional[str] = Field(
+        default=None,
+        description="URL to access project runs in LangSmith dashboard",
+        json_schema_extra={"example": "https://smith.langchain.com/projects/enterprise-it-support-rag"},
+    )
 
 
 class AuditLogEntry(BaseModel):
@@ -153,6 +178,23 @@ class AuditLogEntry(BaseModel):
             ]
         },
     )
+    run_id: Optional[str] = Field(
+        default=None,
+        description="LangSmith unique run trace identifier",
+        json_schema_extra={"example": "b1a2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d"},
+    )
+    trace_url: Optional[str] = Field(
+        default=None,
+        description="Direct link to view execution trace in LangSmith dashboard",
+    )
+    feedback_score: Optional[float] = Field(
+        default=None,
+        description="User feedback score (1.0 for positive, 0.0 for negative)",
+    )
+    feedback_comment: Optional[str] = Field(
+        default=None,
+        description="Optional feedback comment provided by the user",
+    )
 
 
 class AuditLogResponse(BaseModel):
@@ -165,6 +207,44 @@ class AuditLogResponse(BaseModel):
         default_factory=list,
         description="List of recent query audit logs",
     )
+
+
+class FeedbackRequest(BaseModel):
+    run_id: str = Field(
+        ...,
+        description="Unique LangSmith run identifier to attach feedback to",
+        json_schema_extra={"example": "b1a2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d"},
+    )
+    score: float = Field(
+        ...,
+        description="Rating score (1.0 for positive/helpful, 0.0 for negative/unhelpful)",
+        json_schema_extra={"example": 1.0},
+    )
+    comment: Optional[str] = Field(
+        default=None,
+        description="Optional text comment or justification",
+        json_schema_extra={"example": "Accurate VPN instructions for macOS"},
+    )
+    key: str = Field(
+        default="user_rating",
+        description="Metric key in LangSmith",
+        json_schema_extra={"example": "user_rating"},
+    )
+
+
+class FeedbackResponse(BaseModel):
+    status: str = Field(default="ok", description="Feedback submission status")
+    run_id: str = Field(..., description="Run identifier")
+    recorded_in_langsmith: bool = Field(..., description="Whether feedback was recorded in LangSmith")
+    recorded_in_audit_db: bool = Field(..., description="Whether feedback was recorded in SQLite audit database")
+
+
+class ObservabilityStatusResponse(BaseModel):
+    langsmith_enabled: bool = Field(..., description="Whether LangSmith tracing is active")
+    project: str = Field(..., description="LangSmith project name")
+    endpoint: str = Field(..., description="LangSmith API endpoint")
+    dashboard_url: Optional[str] = Field(default=None, description="LangSmith project dashboard URL")
+    client_status: Optional[str] = Field(default=None, description="Connection status of LangSmith client")
 
 
 class ErrorResponse(BaseModel):

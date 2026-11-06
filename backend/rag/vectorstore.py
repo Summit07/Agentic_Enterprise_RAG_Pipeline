@@ -2,6 +2,7 @@ import time
 from pinecone import Pinecone, ServerlessSpec
 from langchain_openai import OpenAIEmbeddings
 from langchain_pinecone import PineconeVectorStore
+from langsmith import traceable
 
 try:
     from backend.core.config import get_settings
@@ -104,6 +105,7 @@ def get_retriever():
     return get_vectorstore().as_retriever(search_kwargs={"k": settings.top_k})
 
 
+@traceable(name="pinecone_add_documents", run_type="retriever")
 def add_documents(chunks):
     store = get_vectorstore()
     return store.add_documents(chunks)

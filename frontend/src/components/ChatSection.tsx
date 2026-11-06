@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { sendChat } from "@/lib/api";
+import { sendChat, sendFeedback } from "@/lib/api";
 import { ChatMessage, CitationItem } from "@/types";
 import {
   Send,
@@ -19,6 +19,10 @@ import {
   CornerDownLeft,
   Workflow,
   Search,
+  ThumbsUp,
+  ThumbsDown,
+  ExternalLink,
+  Activity,
 } from "lucide-react";
 
 const SUGGESTIONS = [
@@ -57,6 +61,23 @@ export function ChatSection() {
     setExpandedTraces((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const handleFeedback = async (msgId: string, runId: string, isHelpful: boolean) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId ? { ...m, userFeedback: isHelpful ? "helpful" : "unhelpful" } : m
+      )
+    );
+    try {
+      await sendFeedback({
+        run_id: runId,
+        score: isHelpful ? 1.0 : 0.0,
+        key: "user_rating",
+      });
+    } catch (err) {
+      console.error("Failed to record feedback in LangSmith", err);
+    }
+  };
+
   const handleSubmit = async (e?: React.FormEvent, customQuestion?: string) => {
     if (e) e.preventDefault();
     const query = (customQuestion || input).trim();
@@ -84,6 +105,8 @@ export function ChatSection() {
         citations: response.citations,
         trace: response.trace,
         rewritten_query: response.rewritten_query,
+        run_id: response.run_id,
+        trace_url: response.trace_url,
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
@@ -297,6 +320,71 @@ export function ChatSection() {
                             </div>
                           ))}
                         </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Observability & LangSmith Footer */}
+                  {(msg.run_id || msg.trace_url) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60 dark:border-slate-800/60 text-xs">
+                      {/* User Feedback Controls */}
+                      {msg.run_id && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] text-slate-400">Helpful?</span>
+                          <button
+                            onClick={() => handleFeedback(msg.id, msg.run_id!, true)}
+                            disabled={!!msg.userFeedback}
+                            className={`p-1.5 rounded-lg border transition-all ${
+                              msg.userFeedback === "helpful"
+                                ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-600 dark:text-emerald-400 shadow-sm"
+                                : "hover:bg-slate-100 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                            }`}
+                            title="Mark as helpful"
+                          >
+                            <ThumbsUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleFeedback(msg.id, msg.run_id!, false)}
+                            disabled={!!msg.userFeedback}
+                            className={`p-1.5 rounded-lg border transition-all ${
+                              msg.userFeedback === "unhelpful"
+                                ? "bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-700 text-rose-600 dark:text-rose-400 shadow-sm"
+                                : "hover:bg-slate-100 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                            }`}
+                            title="Mark as unhelpful"
+                          >
+                            <ThumbsDown className="w-3.5 h-3.5" />
+                          </button>
+                          {msg.userFeedback && (
+                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium ml-1">
+                              Recorded!
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* LangSmith Trace Link */}
+                      {msg.trace_url ? (
+                        <a
+                          href={msg.trace_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50/80 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/60 dark:border-indigo-800/60 text-indigo-700 dark:text-indigo-300 font-medium text-[11px] transition-colors shadow-sm"
+                          title="Open live execution trace in LangSmith"
+                        >
+                          <Activity className="w-3 h-3 text-indigo-500" />
+                          <span>LangSmith Trace</span>
+                          <ExternalLink className="w-3 h-3 ml-0.5 opacity-70" />
+                        </a>
+                      ) : (
+                        msg.run_id && (
+                          <span
+                            className="font-mono text-[10px] text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded border border-slate-200/60 dark:border-slate-700/60"
+                            title={`LangSmith Run ID: ${msg.run_id}`}
+                          >
+                            Run: {msg.run_id.slice(0, 8)}...
+                          </span>
+                        )
                       )}
                     </div>
                   )}

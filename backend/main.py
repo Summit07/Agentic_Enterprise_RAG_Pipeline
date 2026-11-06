@@ -25,16 +25,19 @@ try:
     from backend.core.config import get_settings, BASE_DIR
     from backend.core.logging import configure_logging
     from backend.services.audit import init_db
+    from backend.services.observability import setup_langsmith
 except ImportError:
     from api.routes import router
     from core.config import get_settings, BASE_DIR
     from core.logging import configure_logging
     from services.audit import init_db
+    from services.observability import setup_langsmith
 
-# Initialize logging and database
+# Initialize logging, database, and LangSmith observability
 configure_logging()
 settings = get_settings()
 init_db()
+setup_langsmith()
 
 # OpenAPI / Swagger Tags Metadata
 tags_metadata = [

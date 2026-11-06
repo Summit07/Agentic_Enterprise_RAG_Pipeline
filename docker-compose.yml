@@ -21,6 +21,11 @@ services:
       - MAX_RETRIES=${MAX_RETRIES:-1}
       - ADMIN_API_KEY=${ADMIN_API_KEY:-change-me}
       - PYTHONUNBUFFERED=1
+      # LangSmith Observability
+      - LANGCHAIN_TRACING_V2=${LANGCHAIN_TRACING_V2:-false}
+      - LANGCHAIN_API_KEY=${LANGCHAIN_API_KEY:-}
+      - LANGCHAIN_PROJECT=${LANGCHAIN_PROJECT:-enterprise-it-support-rag}
+      - LANGCHAIN_ENDPOINT=${LANGCHAIN_ENDPOINT:-https://api.smith.langchain.com}
     env_file:
       - path: .env
         required: false

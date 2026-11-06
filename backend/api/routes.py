@@ -7,7 +7,13 @@ try:
     from backend.rag.workflow import ask
     from backend.rag.vectorstore import add_documents
     from backend.services.ingestion import load_file, chunk_documents, SUPPORTED
-    from backend.services.audit import write_audit, get_audit_logs
+    from backend.services.audit import write_audit, get_audit_logs, update_audit_feedback
+    from backend.services.observability import (
+        is_langsmith_enabled,
+        get_project_url,
+        record_feedback,
+        get_observability_status,
+    )
     from backend.api.schemas import (
         ChatRequest,
         ChatResponse,
@@ -18,13 +24,22 @@ try:
         AuditLogResponse,
         AuditLogEntry,
         ErrorResponse,
+        FeedbackRequest,
+        FeedbackResponse,
+        ObservabilityStatusResponse,
     )
 except ImportError:
     from core.config import get_settings
     from rag.workflow import ask
     from rag.vectorstore import add_documents
     from services.ingestion import load_file, chunk_documents, SUPPORTED
-    from services.audit import write_audit, get_audit_logs
+    from services.audit import write_audit, get_audit_logs, update_audit_feedback
+    from services.observability import (
+        is_langsmith_enabled,
+        get_project_url,
+        record_feedback,
+        get_observability_status,
+    )
     from api.schemas import (
         ChatRequest,
         ChatResponse,
@@ -35,6 +50,9 @@ except ImportError:
         AuditLogResponse,
         AuditLogEntry,
         ErrorResponse,
+        FeedbackRequest,
+        FeedbackResponse,
+        ObservabilityStatusResponse,
     )
 
 logger = logging.getLogger(__name__)
@@ -47,15 +65,19 @@ router = APIRouter(prefix="/api")
     "/health",
     response_model=HealthResponse,
     summary="Health Check",
-    description="Check the operational status of the Enterprise IT Support Copilot service.",
+    description="Check the operational status of the Enterprise IT Support Copilot service and LangSmith observability.",
     tags=["System & Health"],
 )
 def health():
+    enabled = is_langsmith_enabled()
     return {
         "status": "ok",
         "service": settings.app_name,
         "environment": settings.app_env,
         "version": "1.0.0",
+        "langsmith_enabled": enabled,
+        "langsmith_project": settings.langchain_project if enabled else None,
+        "langsmith_url": get_project_url() if enabled else None,
     }
 
 
@@ -78,7 +100,16 @@ def chat(payload: ChatRequest):
         result = ask(payload.question)
         trace_data = result.get("trace", [])
         source_used = result.get("source_used", "unknown")
-        write_audit(payload.question, source_used, trace_data)
+        run_id = result.get("run_id")
+        trace_url = result.get("trace_url")
+
+        write_audit(
+            question=payload.question,
+            source_used=source_used,
+            trace=trace_data,
+            run_id=run_id,
+            trace_url=trace_url,
+        )
 
         raw_citations = result.get("citations", [])
         citations = [
@@ -96,6 +127,8 @@ def chat(payload: ChatRequest):
             trace=trace_data,
             citations=citations,
             rewritten_query=result.get("current_query", payload.question),
+            run_id=run_id,
+            trace_url=trace_url,
         )
 
     except RuntimeError as rexc:
@@ -201,6 +234,10 @@ def audit_logs(
                 question=r["question"],
                 source_used=r["source_used"],
                 trace=r.get("trace", []),
+                run_id=r.get("run_id"),
+                trace_url=r.get("trace_url"),
+                feedback_score=r.get("feedback_score"),
+                feedback_comment=r.get("feedback_comment"),
             )
             for r in records
         ]
@@ -208,4 +245,46 @@ def audit_logs(
     except Exception as exc:
         logger.exception("Failed to retrieve audit records")
         raise HTTPException(status_code=500, detail=f"Failed to fetch audit logs: {str(exc)}") from exc
+
+
+@router.post(
+    "/feedback",
+    response_model=FeedbackResponse,
+    summary="Submit User Feedback / Evaluation",
+    description="Submit user evaluation (thumbs up/down) and qualitative feedback for a LangSmith run trace and local audit log.",
+    tags=["Audit & Monitoring"],
+)
+def submit_feedback(payload: FeedbackRequest):
+    try:
+        recorded_ls = record_feedback(
+            run_id=payload.run_id,
+            score=payload.score,
+            comment=payload.comment,
+            key=payload.key,
+        )
+        recorded_db = update_audit_feedback(
+            run_id=payload.run_id,
+            score=payload.score,
+            comment=payload.comment,
+        )
+        return FeedbackResponse(
+            status="ok",
+            run_id=payload.run_id,
+            recorded_in_langsmith=recorded_ls,
+            recorded_in_audit_db=recorded_db,
+        )
+    except Exception as exc:
+        logger.exception("Error recording user feedback")
+        raise HTTPException(status_code=500, detail=f"Failed to submit feedback: {str(exc)}") from exc
+
+
+@router.get(
+    "/observability/status",
+    response_model=ObservabilityStatusResponse,
+    summary="LangSmith Observability Status",
+    description="Inspect LangSmith connection status, active project, and dashboard link.",
+    tags=["Audit & Monitoring"],
+)
+def observability_status():
+    return get_observability_status()
 

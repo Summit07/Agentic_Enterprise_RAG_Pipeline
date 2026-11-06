@@ -175,6 +175,7 @@ Unlike standard linear RAG pipelines (*Question $\rightarrow$ Retrieve $\rightar
 | **Vector Database** | Pinecone | Managed serverless vector store for enterprise IT documents and policies |
 | **External Search** | Tavily Search API | AI-optimized search engine fallback for vendor status and external knowledge |
 | **Document Processing** | PyPDF, python-docx, LangChain Text Splitters | Recursive character chunking for PDF, Word, Markdown, and plain text files |
+| **Observability & Tracing** | LangSmith, LangChain Tracing V2 | End-to-end graph tracing, token & latency monitoring, node inspection, and evaluation feedback |
 | **Audit Logging** | SQLite (`data/audit.db`) | Local persistence of questions, routing paths, sources used, and step-by-step traces |
 | **Containerization** | Docker, Docker Compose | Multi-stage production container builds and orchestrated service deployment |
 
@@ -197,7 +198,8 @@ Agentic_Enterprise_RAG_Pipeline/
 │   │   └── workflow.py            # Complete Agentic RAG graph definition
 │   ├── services/
 │   │   ├── audit.py               # SQLite audit trail initialization and querying
-│   │   └── ingestion.py           # Document parsers (PDF, DOCX, TXT, MD) and chunker
+│   │   ├── ingestion.py           # Document parsers (PDF, DOCX, TXT, MD) and chunker
+│   │   └── observability.py       # LangSmith client setup, tracing & user feedback
 │   ├── Dockerfile                 # Backend container Dockerfile
 │   ├── main.py                    # FastAPI application entrypoint & CORS setup
 │   └── requirements.txt           # Python backend dependencies
@@ -264,6 +266,10 @@ cp .env.example .env
 | `TOP_K` | Number of documents retrieved per search | `4` | No (default: `4`) |
 | `MAX_RETRIES` | Max adaptive query rewrite attempts before stopping | `1` | No (default: `1`) |
 | `ADMIN_API_KEY` | Secret key required to upload knowledge documents | `change-me-in-production` | No (default: `change-me`) |
+| `LANGCHAIN_TRACING_V2` | Enable LangSmith tracing | `true` / `false` | No (default: `true` when API key provided) |
+| `LANGCHAIN_API_KEY` | LangSmith API key for trace ingestion | `lsv2_...` | For LangSmith |
+| `LANGCHAIN_PROJECT` | LangSmith project name | `enterprise-it-support-rag` | No (default provided) |
+| `LANGCHAIN_ENDPOINT` | LangSmith API endpoint | `https://api.smith.langchain.com` | No (default provided) |
 | `APP_ENV` | Application environment mode | `development` / `production` | No (default: `development`) |
 | `BACKEND_PORT` | Host port mapped to FastAPI backend | `8080` | No (default: `8080`) |
 | `FRONTEND_PORT` | Host port mapped to Next.js frontend | `3000` | No (default: `3000`) |
@@ -423,15 +429,59 @@ curl -X POST "http://localhost:8080/api/ingest" \
 
 ---
 
-## 12. REST API Reference
+## 12. Observability & Tracing with LangSmith
+
+This project features native, production-grade observability powered by **LangSmith**:
+
+```text
+User Request ──► LangGraph StateGraph ──► OpenAI / Pinecone / Tavily
+                        │
+                        ▼ (Automatic Telemetry & Traces)
+                 LangSmith Dashboard
+         ├── Graph Step Transitions & Node Latencies
+         ├── Router Classification Inputs & Decisions
+         ├── Evidence Grading Reasoning & Confidence
+         ├── Tavily Tool Call Queries & Raw Web Results
+         ├── Token Usage & Model Invocation Costs
+         ├── Document Ingestion & Chunk Indexing (@traceable)
+         └── User Feedback Ratings (👍 / 👎 via /api/feedback)
+```
+
+### Enabling LangSmith Tracing
+
+1. **Get an API Key**: Sign up at [https://smith.langchain.com/](https://smith.langchain.com/) and create a free personal API key (`lsv2_...`).
+2. **Add to `.env`**:
+   ```env
+   LANGCHAIN_TRACING_V2=true
+   LANGCHAIN_API_KEY=lsv2_pt_your_actual_api_key_here
+   LANGCHAIN_PROJECT=enterprise-it-support-rag
+   LANGCHAIN_ENDPOINT=https://api.smith.langchain.com
+   ```
+3. **Run or restart the system**:
+   ```bash
+   docker compose up -d
+   ```
+
+### Observability Features in Action
+
+- **Live Trace Links**: Every response generated in the Chat UI and logged in the Audit table includes an **"Open in LangSmith"** link directing straight to that specific execution trace.
+- **Node-by-Node Inspection**: Inspect individual state transitions (`route_question` $\rightarrow$ `retrieve_kb` $\rightarrow$ `grade_kb` $\rightarrow$ `search_web` $\rightarrow$ `grade_web` $\rightarrow$ `generate`).
+- **Closed-Loop User Evaluation**: The Chat UI provides helpfulness buttons (👍 / 👎) that immediately push evaluation scores and user comments back to LangSmith for prompt tuning and error analysis.
+- **Ingestion Pipeline Tracing**: Parsing (`load_file`), text chunking (`chunk_documents`), and Pinecone indexing (`add_documents`) are wrapped with `@traceable` spans.
+
+---
+
+## 13. REST API Reference
 
 | Method | Endpoint | Description | Auth Required |
 |---|---|---|---|
-| `GET` | `/api/health` | Service health status and version info | No |
-| `POST` | `/api/chat` | Main Agentic RAG chat endpoint | No |
+| `GET` | `/api/health` | Service health status and LangSmith status info | No |
+| `POST` | `/api/chat` | Main Agentic RAG chat endpoint (returns `run_id` and `trace_url`) | No |
+| `POST` | `/api/feedback` | Submit user evaluation (thumbs up/down) to LangSmith and Audit DB | No |
+| `GET` | `/api/observability/status` | LangSmith connection status and dashboard URL | No |
 | `POST` | `/api/ingest` | Upload and vectorize enterprise document | `X-Admin-Key` header |
 | `GET` | `/api/ingest/supported-formats` | Returns list of supported file formats | No |
-| `GET` | `/api/audit` | Retrieve historical queries and execution traces | No |
+| `GET` | `/api/audit` | Retrieve historical queries, LangSmith run IDs, and feedback | No |
 
 ### Sample Chat Request
 ```bash
@@ -458,7 +508,15 @@ curl -X POST "http://localhost:8080/api/chat" \
       "type": "private_kb"
     }
   ],
-  "rewritten_query": "How do I reset my password?"
+  "rewritten_query": "How do I reset my password?",
+  "run_id": "b1a2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
+  "trace_url": "https://smith.langchain.com/projects/enterprise-it-support-rag?filter=eq(id, 'b1a2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d')"
 }
 ```
+
+---
+
+## 14. License
+
+Distributed under the **Apache 2.0 License**. See `LICENSE` for details.
 

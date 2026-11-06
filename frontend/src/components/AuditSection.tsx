@@ -17,6 +17,10 @@ import {
   Workflow,
   Calendar,
   Layers,
+  ExternalLink,
+  Activity,
+  ThumbsUp,
+  ThumbsDown,
 } from "lucide-react";
 
 export function AuditSection() {
@@ -200,6 +204,25 @@ export function AuditSection() {
                       <Calendar className="w-3 h-3 text-slate-400" />
                       {formatDate(log.created_at)}
                     </span>
+                    {log.feedback_score !== undefined && log.feedback_score !== null && (
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                        log.feedback_score > 0
+                          ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400"
+                          : "bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-400"
+                      }`}>
+                        {log.feedback_score > 0 ? (
+                          <>
+                            <ThumbsUp className="w-2.5 h-2.5" />
+                            <span>Helpful</span>
+                          </>
+                        ) : (
+                          <>
+                            <ThumbsDown className="w-2.5 h-2.5" />
+                            <span>Unhelpful</span>
+                          </>
+                        )}
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                     {log.question}
@@ -236,6 +259,30 @@ export function AuditSection() {
                     </div>
                   ) : (
                     <p className="text-xs text-slate-400 italic">No trace recorded for this query.</p>
+                  )}
+
+                  {/* Observability Details */}
+                  {(log.run_id || log.trace_url) && (
+                    <div className="mt-3 pt-3 border-t border-slate-200/60 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Activity className="w-3.5 h-3.5 text-indigo-500" />
+                        <span className="text-slate-500 font-mono text-[11px]">
+                          LangSmith Run: {log.run_id ? log.run_id : "N/A"}
+                        </span>
+                      </div>
+
+                      {log.trace_url && (
+                        <a
+                          href={log.trace_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/80 dark:border-indigo-800/80 text-indigo-700 dark:text-indigo-300 font-medium text-[11px] transition-colors"
+                        >
+                          <span>Open in LangSmith</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
