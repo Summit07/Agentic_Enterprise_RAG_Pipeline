@@ -1,74 +1,37 @@
 # Agentic Enterprise RAG Pipeline
 
-An end-to-end **Forward Deployed Engineer (FDE) project** that turns a notebook-style Agentic RAG workflow into a production-grade internal product using **FastAPI, LangGraph, Pinecone, OpenAI, Tavily, Next.js 16, TypeScript, Tailwind CSS, and Docker Compose**.
+An end-to-end **Forward Deployed Engineer (FDE) project** that elevates a notebook-style Agentic RAG workflow into a production-grade, highly observable enterprise product using **FastAPI, LangGraph, Pinecone, OpenAI, Tavily, Next.js 16, TypeScript, Tailwind CSS, LangSmith, and Docker Compose**.
 
 ---
 
-## 1. Business Problem
+## 1. Business Problem & Objective
 
 ### Customer
-**NovaRetail**, a fictional 3,000-employee retail enterprise.
+The 3,000-employee retail enterprise.
 
-### Problem
-The internal IT team maintains a multitude of critical documents: VPN instructions, password complexity rules, MFA enrollment policies, software installation guidelines, hardware troubleshooting steps, and service-desk runbooks.
+### Problem Statement
+The internal IT team maintains a multitude of critical documents: VPN configurations, password complexity rules, MFA enrollment policies, software installation guidelines, hardware troubleshooting steps, and service-desk runbooks.
 
 Employees still generate hundreds of repetitive, costly support tickets every week because:
-- They cannot easily find the right internal runbook or policy document.
-- Traditional keyword search returns noisy, irrelevant results.
-- Standard generative chatbots risk hallucinating inaccurate technical instructions.
-- Company internal documents can be incomplete or outdated.
-- Some incidents require real-time vendor cloud status or outage bulletins from the public internet.
+- **Navigation Friction**: Staff cannot easily find the right internal runbook or policy document.
+- **Search Inaccuracy**: Traditional keyword search returns noisy, irrelevant results.
+- **Hallucination Risk**: Standard generative chatbots risk hallucinating inaccurate or dangerous technical instructions.
+- **Knowledge Gaps**: Company internal documents can be incomplete or outdated.
+- **Live Incidents**: Certain issues require real-time vendor cloud status or outage bulletins from the public internet.
 
-### Example Scenarios
-1. **Private Company KB Query**:
-   > *"How do I connect to the company VPN from home?"*
-   >
-   > The answer resides inside internal IT handbooks. The system retrieves and cites internal documentation **without making external web calls**.
-
-2. **External Vendor / Real-Time Incident Query**:
-   > *"What is the latest Microsoft Teams outage guidance?"*
-   >
-   > Internal handbooks do not contain live outage status. The system evaluates internal evidence, recognizes insufficient coverage, triggers an external search fallback via Tavily, grades that evidence, and provides an authoritative response with external source attribution.
-
-### Business Goal
+### Business Goals
 Deliver an enterprise-grade IT Support Copilot that:
 1. **Prioritizes Private Knowledge**: Searches trusted internal documentation first.
-2. **Performs Self-Reflective Evidence Grading**: Rigorously evaluates whether retrieved chunks actually answer the query.
+2. **Performs Self-Reflective Evidence Grading**: Rigorously evaluates whether retrieved chunks actually answer the query before generating a response.
 3. **Falls Back to Web Search Intelligently**: Leverages external search only when private documentation is inadequate.
 4. **Applies Adaptive Query Rewriting**: Expands vague or poorly phrased prompts with technical keywords and retries retrieval.
 5. **Generates Grounded Answers**: Supplies citations and source provenance for every answer.
-6. **Maintains Full Observability & Audit Trail**: Records router decisions, grading verdicts, and execution traces in SQLite.
+6. **Maintains Full Observability & Audit Trail**: Records router decisions, grading verdicts, and execution traces in SQLite and streams telemetry to LangSmith.
 7. **Supports Self-Service Knowledge Ingestion**: Authorizes IT staff to upload `.pdf`, `.docx`, `.txt`, and `.md` policies directly through the UI.
 
 ---
 
-## 2. Why This Is an FDE Project
-
-A Forward Deployed Engineer (FDE) bridges the gap between machine learning prototypes and customer-ready software solutions:
-
-```text
-Customer Problem (Ticket overload, lost documentation, hallucinations)
-      ↓
-Discovery & Requirements (Private KB preference, auditability, web fallback)
-      ↓
-Solution Architecture (Decoupled Next.js frontend + FastAPI + LangGraph state machine)
-      ↓
-Data & Vector Integration (Recursive chunking + OpenAI Embeddings + Pinecone)
-      ↓
-Agentic RAG Engine (LangGraph cyclic graph with routing, grading, and rewrites)
-      ↓
-API Design & Security (RESTful endpoints, X-Admin-Key authorization, CORS)
-      ↓
-Modern User Interface (Next.js 16 App Router, Tailwind CSS, live trace inspector)
-      ↓
-Production Packaging (Docker Compose multi-service containerization)
-      ↓
-Observe & Improve (SQLite audit trail of queries, routes, and execution paths)
-```
-
----
-
-## 3. Architecture Overview
+## 2. High-Level Architecture
 
 ```text
                                ┌────────────────────────────────┐
@@ -82,7 +45,7 @@ Observe & Improve (SQLite audit trail of queries, routes, and execution paths)
                                │           Port: 3000           │
                                └───────────────┬────────────────┘
                                                │
-                                               │ HTTP / Reverse Proxy (/api/*)
+                                               │ Reverse Proxy (/api/*)
                                                ▼
                                ┌────────────────────────────────┐
                                │        FastAPI Backend         │
@@ -112,18 +75,45 @@ Observe & Improve (SQLite audit trail of queries, routes, and execution paths)
                                │   Grounded Answer Generation   │
                                └───────────────┬────────────────┘
                                                │
-                                               ▼
-                               ┌────────────────────────────────┐
-                               │     SQLite Audit Database      │
-                               │        (data/audit.db)         │
-                               └────────────────────────────────┘
+                     ┌─────────────────────────┴─────────────────────────┐
+                     │                                                   │
+                     ▼                                                   ▼
+         ┌───────────────────────┐                           ┌───────────────────────┐
+         │     SQLite Audit DB   │                           │  LangSmith Telemetry  │
+         │    (data/audit.db)    │                           │ (Full Trace & Tokens) │
+         └───────────────────────┘                           └───────────────────────┘
 ```
 
 ---
 
-## 4. Agentic RAG Workflow
+## 3. Backend Architecture & Deep Dive
 
-Unlike standard linear RAG pipelines (*Question $\rightarrow$ Retrieve $\rightarrow$ Generate*), this copilot employs an **evaluative state graph** that decides its next action dynamically based on evidence quality:
+The backend is built with **FastAPI** and **LangGraph**, providing high-concurrency asynchronous endpoints, structured logging, SQLite persistence, and LangSmith telemetry.
+
+### Backend Directory Structure
+```text
+backend/
+├── api/
+│   ├── routes.py              # REST API route handlers (chat, ingest, health, audit, feedback)
+│   └── schemas.py             # Pydantic request/response models with JSON Schema metadata
+├── core/
+│   ├── config.py              # Centralized Pydantic BaseSettings & environment loader
+│   └── logging.py             # Structured console logging configuration
+├── rag/
+│   ├── state.py               # TypedDict state schema and Pydantic structured output models
+│   ├── vectorstore.py         # Pinecone vector store index manager & retriever factory
+│   └── workflow.py            # LangGraph StateGraph agent definition & entrypoint
+├── services/
+│   ├── audit.py               # SQLite audit repository with telemetry & feedback schema
+│   ├── ingestion.py           # Multi-format document loader & recursive character chunker
+│   └── observability.py       # LangSmith runtime setup, trace URL builder & feedback sync
+├── Dockerfile                 # Container definition for the backend service
+├── main.py                    # FastAPI application initialization & CORS middleware
+└── requirements.txt           # Python dependency specifications
+```
+
+### Agentic RAG Workflow (LangGraph State Machine)
+Unlike standard linear RAG pipelines (*Question $\rightarrow$ Retrieve $\rightarrow$ Generate*), this copilot employs an **evaluative state graph** that dynamically routes, verifies, and rewrites queries based on evidence sufficiency:
 
 ```text
                      User Question
@@ -161,92 +151,109 @@ Unlike standard linear RAG pipelines (*Question $\rightarrow$ Retrieve $\rightar
                                                              Loop to [2]         Insufficient Evidence
 ```
 
+#### Node-by-Node Explanation:
+1. **`route_question`**: Uses `ChatOpenAI` with structured output (`RouteDecision`) to classify user intent into `kb` (IT support, technical questions, internal policies) or `direct` (greetings, pleasantries).
+2. **`retrieve_kb`**: Embeds the active query using OpenAI `text-embedding-3-small` (1536 dim) and retrieves the top-$K$ most relevant document chunks from the Pinecone vector index.
+3. **`grade_kb`**: Self-reflective evaluator LLM grades retrieved internal chunks as either `good` (sufficient to answer authoritatively) or `weak` (insufficient coverage).
+4. **`search_web`**: If internal evidence is weak, falls back to the Tavily AI Search API to query public vendor documentation and live service status.
+5. **`grade_web`**: Evaluates the external search snippets to ensure relevance and reliability before answering.
+6. **`rewrite_query`**: If both internal and external evidence fail grading, rewrites the query with technical synonyms and keywords, increments the retry counter, and cycles back to vector retrieval.
+7. **`generate_from_kb`**: Generates a grounded response strictly synthesized from internal documents, returning citations with filenames.
+8. **`generate_from_web`**: Generates a response from external web snippets with an explicit notice that guidance originates outside the internal knowledge base.
+9. **`direct_answer`**: Provides conversational responses for greetings without incurring vector database or web search latency.
+10. **`insufficient`**: Gracefully stops when maximum retry limits are reached without adequate evidence, advising the user to contact the IT help desk.
+
+### Vector Database & Ingestion Engine
+- **Pinecone Serverless**: Managed vector database with automated index dimension reconciliation (1536 dimensions for `text-embedding-3-small`).
+- **Supported File Types**: `.pdf` (via `pypdf`), `.docx` (via `python-docx`), `.txt`, and `.md` (via `TextLoader`).
+- **Recursive Chunking**: Text is split using `RecursiveCharacterTextSplitter(chunk_size=900, chunk_overlap=120)`.
+- **Admin Authentication**: Document upload endpoint (`POST /api/ingest`) requires the `X-Admin-Key` header.
+
 ---
 
-## 5. Technology Stack
+## 4. Frontend Architecture & Deep Dive
 
-| Layer | Technology | Description |
-|---|---|---|
-| **Frontend UI** | Next.js 16, React 19, Tailwind CSS, TypeScript, Lucide Icons | Responsive chat interface, trace timeline visualizer, document ingestion portal, and audit table |
-| **Backend API** | FastAPI, Uvicorn, Pydantic Settings | Asynchronous REST API, Swagger/OpenAPI documentation, and file upload validation |
-| **Agent Workflow** | LangGraph, LangChain Core | Cyclic state machine handling routing, grading, query rewrites, and retry guards |
-| **LLM Engine** | OpenAI `gpt-4o-mini` | Fast, cost-efficient model for routing, evidence grading, rewriting, and answer generation |
-| **Embedding Model** | OpenAI `text-embedding-3-small` | 1536-dimensional semantic vector embeddings |
-| **Vector Database** | Pinecone | Managed serverless vector store for enterprise IT documents and policies |
-| **External Search** | Tavily Search API | AI-optimized search engine fallback for vendor status and external knowledge |
-| **Document Processing** | PyPDF, python-docx, LangChain Text Splitters | Recursive character chunking for PDF, Word, Markdown, and plain text files |
-| **Observability & Tracing** | LangSmith, LangChain Tracing V2 | End-to-end graph tracing, token & latency monitoring, node inspection, and evaluation feedback |
-| **Audit Logging** | SQLite (`data/audit.db`) | Local persistence of questions, routing paths, sources used, and step-by-step traces |
-| **Containerization** | Docker, Docker Compose | Multi-stage production container builds and orchestrated service deployment |
+The frontend is built using **Next.js 16 (App Router)**, **React 19**, **TypeScript**, and **Tailwind CSS**, providing an enterprise IT copilot interface.
 
----
-
-## 6. Project Structure
-
+### Frontend Directory Structure
 ```text
-Agentic_Enterprise_RAG_Pipeline/
-├── backend/
-│   ├── api/
-│   │   ├── routes.py              # Chat, ingestion, audit, and health API endpoints
-│   │   └── schemas.py             # Pydantic request and response schemas
-│   ├── core/
-│   │   ├── config.py              # Environment configuration & Pydantic BaseSettings
-│   │   └── logging.py             # Structured logging configuration
-│   ├── rag/
-│   │   ├── state.py               # LangGraph state schema & grading models
-│   │   ├── vectorstore.py         # Pinecone index initialization & retriever logic
-│   │   └── workflow.py            # Complete Agentic RAG graph definition
-│   ├── services/
-│   │   ├── audit.py               # SQLite audit trail initialization and querying
-│   │   ├── ingestion.py           # Document parsers (PDF, DOCX, TXT, MD) and chunker
-│   │   └── observability.py       # LangSmith client setup, tracing & user feedback
-│   ├── Dockerfile                 # Backend container Dockerfile
-│   ├── main.py                    # FastAPI application entrypoint & CORS setup
-│   └── requirements.txt           # Python backend dependencies
-│
-├── frontend/
-│   ├── src/
-│   │   ├── app/
-│   │   │   ├── globals.css        # Tailwind CSS styles and custom styling
-│   │   │   ├── layout.tsx         # Next.js root layout with theme provider
-│   │   │   ├── page.tsx           # Main application dashboard (Chat / Ingest / Audit)
-│   │   │   └── providers.tsx      # Dark/Light theme providers (next-themes)
-│   │   ├── components/
-│   │   │   ├── AuditSection.tsx   # Visual audit trail table
-│   │   │   ├── ChatSection.tsx    # Interactive chat UI with live trace viewer
-│   │   │   ├── HealthBadge.tsx    # Real-time backend connectivity badge
-│   │   │   ├── IngestSection.tsx  # Document upload portal with admin key auth
-│   │   │   ├── Navbar.tsx         # Application navigation header
-│   │   │   └── ThemeToggle.tsx    # Light / dark theme toggle
-│   │   ├── lib/
-│   │   │   ├── api.ts             # API client methods (chat, health, ingest, audit)
-│   │   │   └── utils.ts           # CSS class merging utility
-│   │   └── types/
-│   │       └── index.ts           # TypeScript interfaces and response types
-│   ├── Dockerfile                 # Multi-stage production Next.js Dockerfile
-│   ├── next.config.mjs            # Standalone build config & backend reverse proxy
-│   ├── package.json               # Frontend dependencies and npm scripts
-│   └── tailwind.config.ts         # Tailwind CSS styling configuration
-│
-├── data/
-│   ├── audit.db                   # SQLite query audit database
-│   └── sample_kb/                 # Default enterprise knowledge base Markdown files
-│       ├── company_it_handbook.md
-│       └── service_desk_runbook.md
-│
-├── uploads/                       # Uploaded document storage directory
-├── .dockerignore                  # Docker build context exclusion rules
-├── .env.example                   # Environment variable template
-├── docker-compose.yml             # Orchestration for frontend & backend services
-├── Dockerfile                     # Root backend Dockerfile
-└── README.md                      # Comprehensive project documentation
+frontend/
+├── src/
+│   ├── app/
+│   │   ├── globals.css        # Tailwind CSS directives & custom utility classes
+│   │   ├── layout.tsx         # Root layout with metadata and next-themes provider
+│   │   ├── page.tsx           # Main application dashboard (Chat / Ingest / Audit)
+│   │   └── providers.tsx      # ThemeProvider wrapper for dark/light mode
+│   ├── components/
+│   │   ├── AuditSection.tsx   # Query audit table with trace views and LangSmith run links
+│   │   ├── ChatSection.tsx    # Interactive chat UI, trace timeline accordion & feedback buttons
+│   │   ├── HealthBadge.tsx    # Real-time backend connectivity badge with polling
+│   │   ├── IngestSection.tsx  # Document upload portal with admin key authentication
+│   │   ├── Navbar.tsx         # Navigation header, status indicators & external docs links
+│   │   └── ThemeToggle.tsx    # Dark/light theme toggle switch
+│   ├── lib/
+│   │   ├── api.ts             # Type-safe API client (chat, ingest, health, audit, feedback)
+│   │   └── utils.ts           # Styling helper utilities (clsx, tailwind-merge)
+│   └── types/
+│       └── index.ts           # TypeScript interfaces matching backend Pydantic models
+├── Dockerfile                 # Multi-stage production container build (Next.js standalone)
+├── next.config.mjs            # Standalone output & backend reverse proxy rewrites
+├── package.json               # Frontend dependencies and npm scripts
+└── tailwind.config.ts         # Custom Tailwind color palette and design tokens
 ```
 
+### Core UI Modules
+- **`ChatSection`**:
+  - Full conversation history with responsive chat bubbles.
+  - Collapsible **LangGraph Reasoning Trace** accordion showing each step taken by the agent.
+  - Interactive **Helpful (👍) / Unhelpful (👎)** evaluation buttons that record feedback directly in LangSmith and SQLite.
+  - Direct **"LangSmith Trace ↗"** link on assistant messages for instant observability.
+  - Citation badges with external links or private file indicators.
+  - Suggested starter prompts for quick testing.
+- **`IngestSection`**:
+  - Drag-and-drop document upload interface with file format validation.
+  - Password-protected admin key input field (`X-Admin-Key`).
+  - Real-time indexing summary (total chunks created, Pinecone vector IDs generated).
+- **`AuditSection`**:
+  - Paginated audit log table displaying historical employee queries.
+  - Source categorization badges (`Private KB`, `Web Fallback`, `Direct`).
+  - Expandable trace timelines showing the agent's exact decision tree.
+  - Run ID display and direct LangSmith project trace links.
+  - Filter logs by routing source (All / Private KB / Web / Direct).
+- **`Navbar` & `HealthBadge`**:
+  - Auto-polling service health badge (green pulsing when online, red alert with retry when offline).
+  - Quick-access buttons for FastAPI Swagger Docs (`/docs`) and the LangSmith Dashboard.
+  - Light and dark theme toggle.
+
+### Reverse Proxy & API Integration
+To eliminate CORS issues and port routing discrepancies in containerized environments:
+- The Next.js server proxies all `/api/:path*` requests internally to `BACKEND_URL` (default: `http://backend:8080` in Docker or `http://127.0.0.1:8080` locally).
+- The client-side application uses relative URLs (`/api/chat`, `/api/health`), allowing it to work seamlessly on any host or port without rebuilding container images.
+
 ---
 
-## 7. Environment Configuration
+## 5. Technology Stack Summary
 
-Copy the example environment file and configure your API credentials:
+| Layer | Technology | Purpose |
+|---|---|---|
+| **Frontend UI** | Next.js 16 (App Router), React 19, TypeScript | Reactive, component-driven enterprise web dashboard |
+| **Styling & Icons** | Tailwind CSS, Lucide Icons, next-themes | Modern UI with dark/light mode support |
+| **Backend API** | FastAPI, Uvicorn, Pydantic Settings | Asynchronous REST API with auto-generated OpenAPI documentation |
+| **Agent Workflow** | LangGraph, LangChain Core | Cyclic state machine for routing, evidence grading, and retries |
+| **LLM Engine** | OpenAI `gpt-4o-mini` | Low-latency model for routing, grading, rewriting, and answer generation |
+| **Embeddings** | OpenAI `text-embedding-3-small` | 1536-dimensional semantic vector embeddings |
+| **Vector Database** | Pinecone (Serverless) | Enterprise vector database for indexed IT handbooks and runbooks |
+| **External Search** | Tavily Search API | Search fallback for live incident reports and vendor documentation |
+| **Document Processing** | PyPDF, python-docx, LangChain Text Splitters | Document ingestion and recursive text chunking |
+| **Observability & Tracing** | LangSmith | End-to-end trace tracking, node latencies, token costs, and user feedback |
+| **Audit Logging** | SQLite (`data/audit.db`) | Local persistence of questions, routing paths, and execution traces |
+| **Containerization** | Docker, Docker Compose | Multi-container production deployment with health checks and volume mounts |
+
+---
+
+## 6. Environment Configuration
+
+Copy the example environment template:
 
 ```bash
 cp .env.example .env
@@ -256,57 +263,54 @@ cp .env.example .env
 
 | Variable | Description | Default / Example | Required |
 |---|---|---|---|
-| `OPENAI_API_KEY` | OpenAI API key for LLM generation and vector embeddings | `sk-...` | **Yes** |
+| `OPENAI_API_KEY` | OpenAI API key for embeddings and LLM generations | `sk-...` | **Yes** |
 | `TAVILY_API_KEY` | Tavily Search API key for web search fallback | `tvly-...` | **Yes** |
 | `PINECONE_API_KEY` | Pinecone API key for vector storage and retrieval | `pcsk_...` | **Yes** |
-| `PINECONE_INDEX_NAME` | Target Pinecone vector index name | `fde-it-support-rag` | No (default provided) |
-| `PINECONE_NAMESPACE` | Document partition namespace in Pinecone | `company-it-kb` | No (default provided) |
-| `OPENAI_MODEL` | OpenAI LLM model for routing, grading, and answering | `gpt-4o-mini` | No (default provided) |
-| `EMBEDDING_MODEL` | OpenAI embedding model for vectorization | `text-embedding-3-small` | No (default provided) |
-| `TOP_K` | Number of documents retrieved per search | `4` | No (default: `4`) |
-| `MAX_RETRIES` | Max adaptive query rewrite attempts before stopping | `1` | No (default: `1`) |
-| `ADMIN_API_KEY` | Secret key required to upload knowledge documents | `change-me-in-production` | No (default: `change-me`) |
-| `LANGCHAIN_TRACING_V2` | Enable LangSmith tracing | `true` / `false` | No (default: `true` when API key provided) |
-| `LANGCHAIN_API_KEY` | LangSmith API key for trace ingestion | `lsv2_...` | For LangSmith |
-| `LANGCHAIN_PROJECT` | LangSmith project name | `enterprise-it-support-rag` | No (default provided) |
-| `LANGCHAIN_ENDPOINT` | LangSmith API endpoint | `https://api.smith.langchain.com` | No (default provided) |
-| `APP_ENV` | Application environment mode | `development` / `production` | No (default: `development`) |
-| `BACKEND_PORT` | Host port mapped to FastAPI backend | `8080` | No (default: `8080`) |
-| `FRONTEND_PORT` | Host port mapped to Next.js frontend | `3000` | No (default: `3000`) |
-| `BACKEND_URL` | Backend URL used by Next.js server reverse proxy | `http://backend:8080` | In Docker Compose |
+| `PINECONE_INDEX_NAME` | Pinecone vector index name | `fde-it-support-rag` | No |
+| `PINECONE_NAMESPACE` | Document partition namespace in Pinecone | `company-it-kb` | No |
+| `OPENAI_MODEL` | OpenAI LLM model identifier | `gpt-4o-mini` | No |
+| `EMBEDDING_MODEL` | OpenAI embedding model identifier | `text-embedding-3-small` | No |
+| `TOP_K` | Number of documents retrieved per vector search | `4` | No |
+| `MAX_RETRIES` | Max query rewrite attempts before stopping | `1` | No |
+| `ADMIN_API_KEY` | Secret key required to upload knowledge documents | `change-me-in-production` | No |
+| `LANGCHAIN_TRACING_V2` | Enable LangSmith tracing | `true` / `false` | No (default: `true` if key present) |
+| `LANGCHAIN_API_KEY` | LangSmith API key for trace ingestion | `lsv2_pt_...` | For LangSmith |
+| `LANGCHAIN_PROJECT` | LangSmith project name | `enterprise-it-support-rag` | No |
+| `LANGCHAIN_ENDPOINT` | LangSmith API endpoint | `https://api.smith.langchain.com` | No |
+| `APP_ENV` | Application environment mode | `development` / `production` | No |
+| `BACKEND_PORT` | Host port mapped to FastAPI backend | `8080` | No |
+| `FRONTEND_PORT` | Host port mapped to Next.js frontend | `3000` | No |
+| `BACKEND_URL` | Backend URL used by Next.js server reverse proxy | `http://backend:8080` | In Docker |
 | `NEXT_PUBLIC_API_URL` | Client API URL (leave blank to use relative proxy) | `""` | Optional |
 
 ---
 
-## 8. Quick Start with Docker Compose (Recommended)
+## 7. Quick Start with Docker Compose (Recommended)
 
-Docker Compose builds and launches both the Next.js frontend and FastAPI backend containers with isolated networking, persistent volumes, and automatic health checks.
+Docker Compose builds and launches both the frontend and backend containers with isolated networking, persistent volumes, and automatic health checks.
 
-### 1. Build and start containers
-
+### 1. Build and Start Services
 ```bash
 docker compose up --build
 ```
 
 To run in detached (background) mode:
-
 ```bash
 docker compose up -d
 ```
 
 ### 2. Access the Application
-
-- **Frontend User Interface**: [http://localhost:3000](http://localhost:3000)
+- **Frontend Dashboard**: [http://localhost:3000](http://localhost:3000)
 - **FastAPI Interactive Swagger Docs**: [http://localhost:8080/docs](http://localhost:8080/docs)
 - **Backend Health Check**: [http://localhost:8080/api/health](http://localhost:8080/api/health)
+- **Observability Status**: [http://localhost:8080/api/observability/status](http://localhost:8080/api/observability/status)
 
 ### 3. Container Management Commands
-
 ```bash
-# View real-time container logs
+# View live container logs
 docker compose logs -f
 
-# Check status of running services
+# Check container status and healthchecks
 docker compose ps
 
 # Stop containers
@@ -318,12 +322,11 @@ docker compose down -v
 
 ---
 
-## 9. Manual Local Development Setup
+## 8. Manual Local Development Setup
 
 If you prefer running services directly on your host machine without Docker:
 
-### 1. Backend Setup
-
+### 1. Backend Setup (FastAPI)
 ```bash
 # Navigate to the backend directory
 cd backend
@@ -335,17 +338,14 @@ source venv/bin/activate       # On Windows: venv\Scripts\activate
 # Install dependencies
 pip install -r requirements.txt
 
-# Run FastAPI development server with hot reload
+# Start FastAPI development server with hot reload
 cd ..
 uvicorn backend.main:app --host 0.0.0.0 --port 8080 --reload
 ```
-
 The backend will be available at [http://localhost:8080](http://localhost:8080).
 
-### 2. Frontend Setup
-
+### 2. Frontend Setup (Next.js)
 In a separate terminal:
-
 ```bash
 # Navigate to frontend directory
 cd frontend
@@ -356,8 +356,47 @@ npm install
 # Start Next.js development server
 npm run dev
 ```
-
 The frontend will be available at [http://localhost:3000](http://localhost:3000).
+
+---
+
+## 9. Observability & Tracing with LangSmith
+
+This project features native, production-grade observability powered by **LangSmith**:
+
+```text
+User Request ──► LangGraph StateGraph ──► OpenAI / Pinecone / Tavily
+                        │
+                        ▼ (Automatic Telemetry & Traces)
+                 LangSmith Dashboard
+         ├── Graph Step Transitions & Node Latencies
+         ├── Router Classification Inputs & Decisions
+         ├── Evidence Grading Reasoning & Confidence
+         ├── Tavily Tool Call Queries & Raw Web Results
+         ├── Token Usage & Model Invocation Costs
+         ├── Document Ingestion & Chunk Indexing (@traceable)
+         └── User Feedback Ratings (👍 / 👎 via /api/feedback)
+```
+
+### How to Enable LangSmith Tracing
+1. **Get an API Key**: Sign up at [https://smith.langchain.com/](https://smith.langchain.com/) and generate an API key (`lsv2_...`).
+2. **Add to `.env`**:
+   ```env
+   LANGCHAIN_TRACING_V2=true
+   LANGCHAIN_API_KEY=lsv2_pt_your_actual_api_key_here
+   LANGCHAIN_PROJECT=enterprise-it-support-rag
+   LANGCHAIN_ENDPOINT=https://api.smith.langchain.com
+   ```
+3. **Restart Services**:
+   ```bash
+   docker compose up -d
+   ```
+
+### Observability Features in Action
+- **Live Trace Links**: Every response generated in the Chat UI and recorded in the Audit table includes an **"Open in LangSmith"** link directing straight to that specific execution trace.
+- **Node-by-Node Inspection**: Inspect individual state transitions (`route_question` $\rightarrow$ `retrieve_kb` $\rightarrow$ `grade_kb` $\rightarrow$ `search_web` $\rightarrow$ `grade_web` $\rightarrow$ `generate`).
+- **Closed-Loop User Evaluation**: The Chat UI provides helpfulness buttons (👍 / 👎) that push evaluation scores and user comments back to LangSmith for prompt tuning and error analysis.
+- **Ingestion Pipeline Tracing**: Parsing (`load_file`), text chunking (`chunk_documents`), and Pinecone indexing (`add_documents`) are wrapped with `@traceable` spans.
 
 ---
 
@@ -429,49 +468,7 @@ curl -X POST "http://localhost:8080/api/ingest" \
 
 ---
 
-## 12. Observability & Tracing with LangSmith
-
-This project features native, production-grade observability powered by **LangSmith**:
-
-```text
-User Request ──► LangGraph StateGraph ──► OpenAI / Pinecone / Tavily
-                        │
-                        ▼ (Automatic Telemetry & Traces)
-                 LangSmith Dashboard
-         ├── Graph Step Transitions & Node Latencies
-         ├── Router Classification Inputs & Decisions
-         ├── Evidence Grading Reasoning & Confidence
-         ├── Tavily Tool Call Queries & Raw Web Results
-         ├── Token Usage & Model Invocation Costs
-         ├── Document Ingestion & Chunk Indexing (@traceable)
-         └── User Feedback Ratings (👍 / 👎 via /api/feedback)
-```
-
-### Enabling LangSmith Tracing
-
-1. **Get an API Key**: Sign up at [https://smith.langchain.com/](https://smith.langchain.com/) and create a free personal API key (`lsv2_...`).
-2. **Add to `.env`**:
-   ```env
-   LANGCHAIN_TRACING_V2=true
-   LANGCHAIN_API_KEY=lsv2_pt_your_actual_api_key_here
-   LANGCHAIN_PROJECT=enterprise-it-support-rag
-   LANGCHAIN_ENDPOINT=https://api.smith.langchain.com
-   ```
-3. **Run or restart the system**:
-   ```bash
-   docker compose up -d
-   ```
-
-### Observability Features in Action
-
-- **Live Trace Links**: Every response generated in the Chat UI and logged in the Audit table includes an **"Open in LangSmith"** link directing straight to that specific execution trace.
-- **Node-by-Node Inspection**: Inspect individual state transitions (`route_question` $\rightarrow$ `retrieve_kb` $\rightarrow$ `grade_kb` $\rightarrow$ `search_web` $\rightarrow$ `grade_web` $\rightarrow$ `generate`).
-- **Closed-Loop User Evaluation**: The Chat UI provides helpfulness buttons (👍 / 👎) that immediately push evaluation scores and user comments back to LangSmith for prompt tuning and error analysis.
-- **Ingestion Pipeline Tracing**: Parsing (`load_file`), text chunking (`chunk_documents`), and Pinecone indexing (`add_documents`) are wrapped with `@traceable` spans.
-
----
-
-## 13. REST API Reference
+## 12. REST API Reference
 
 | Method | Endpoint | Description | Auth Required |
 |---|---|---|---|
@@ -487,7 +484,7 @@ User Request ──► LangGraph StateGraph ──► OpenAI / Pinecone / Tavily
 ```bash
 curl -X POST "http://localhost:8080/api/chat" \
   -H "Content-Type: application/json" \
-  -d '{"question": "How do I reset my password?"}'
+  -d '{"question": "How do I reset my company password?"}'
 ```
 
 ### Sample Chat Response
@@ -508,15 +505,21 @@ curl -X POST "http://localhost:8080/api/chat" \
       "type": "private_kb"
     }
   ],
-  "rewritten_query": "How do I reset my password?",
+  "rewritten_query": "How do I reset my company password?",
   "run_id": "b1a2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
   "trace_url": "https://smith.langchain.com/projects/enterprise-it-support-rag?filter=eq(id, 'b1a2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d')"
 }
 ```
 
----
-
-## 14. License
-
-Distributed under the **Apache 2.0 License**. See `LICENSE` for details.
+### Sample Feedback Request
+```bash
+curl -X POST "http://localhost:8080/api/feedback" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "run_id": "b1a2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
+    "score": 1.0,
+    "comment": "Accurate instructions for resetting Okta password",
+    "key": "user_rating"
+  }'
+```
 
