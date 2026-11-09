@@ -101,12 +101,30 @@ def get_vectorstore():
     return _vectorstore
 
 
+ROLE_HIERARCHY = {
+    "user": {"user"},
+    "admin": {"user", "admin"},
+    "superadmin": {"user", "admin", "superadmin"},
+}
+
+
+def is_chunk_authorized(chunk, user_role: str = "user") -> bool:
+    """Verify if retrieved chunk is permitted for the given user role under RBAC."""
+    chunk_role = str(getattr(chunk, "metadata", {}).get("min_role", "user")).lower()
+    allowed = ROLE_HIERARCHY.get(user_role.lower(), {"user"})
+    return chunk_role in allowed
+
+
 def get_retriever():
     return get_vectorstore().as_retriever(search_kwargs={"k": settings.top_k})
 
 
 @traceable(name="pinecone_add_documents", run_type="retriever")
-def add_documents(chunks):
+def add_documents(chunks, min_role: str = "user"):
     store = get_vectorstore()
+    for chunk in chunks:
+        if not hasattr(chunk, "metadata") or chunk.metadata is None:
+            chunk.metadata = {}
+        chunk.metadata["min_role"] = min_role.lower()
     return store.add_documents(chunks)
 

@@ -34,6 +34,49 @@ import {
 } from "lucide-react";
 
 export function EvalSection() {
+  const FALLBACK_BENCHMARK_CASES: BenchmarkTestCase[] = [
+    {
+      id: "tc-vpn-01",
+      category: "vpn",
+      question: "How do I connect to the company VPN from home?",
+      ground_truth:
+        "Install the NovaSecure VPN client from the internal Software Portal. Sign in with your company email and password, complete MFA, and select the closest corporate gateway.",
+      expected_source: "private_kb",
+    },
+    {
+      id: "tc-pwd-02",
+      category: "password",
+      question: "What is the company password policy and how do I reset my password?",
+      ground_truth:
+        "Company passwords must be at least 14 characters. Employees should use the self-service identity portal for normal password resets. After five failed login attempts, the account may be temporarily locked.",
+      expected_source: "private_kb",
+    },
+    {
+      id: "tc-mfa-03",
+      category: "security",
+      question: "Can IT support ask me to share my MFA code over phone or chat?",
+      ground_truth:
+        "No. Employees must never share passwords or MFA codes with support personnel. Approved MFA methods are the company authenticator app and registered hardware security keys.",
+      expected_source: "private_kb",
+    },
+    {
+      id: "tc-soft-04",
+      category: "software",
+      question: "Can I install third-party software on my work laptop?",
+      ground_truth:
+        "Employees should install business software only from the company Software Portal. Requests for software not listed in the portal require manager approval and IT security review.",
+      expected_source: "private_kb",
+    },
+    {
+      id: "tc-wifi-05",
+      category: "network",
+      question: "How do I connect my mobile phone to NovaCorp-Secure Wi-Fi?",
+      ground_truth:
+        "Select NovaCorp-Secure, set EAP method to PEAP, Phase 2 authentication to MSCHAPv2, and log in with your company corporate credentials.",
+      expected_source: "private_kb",
+    },
+  ];
+
   const [benchmarkCases, setBenchmarkCases] = useState<BenchmarkTestCase[]>([]);
   const [selectedCaseIds, setSelectedCaseIds] = useState<string[]>([]);
   const [historyRuns, setHistoryRuns] = useState<EvalHistoryItem[]>([]);
@@ -59,12 +102,22 @@ export function EvalSection() {
   const loadBenchmarkCases = async () => {
     try {
       setLoadingCases(true);
+      setError(null);
       const cases = await fetchBenchmarkCases();
-      setBenchmarkCases(cases);
-      // Select all by default
-      setSelectedCaseIds(cases.map((c) => c.id));
+      if (cases && cases.length > 0) {
+        setBenchmarkCases(cases);
+        setSelectedCaseIds(cases.map((c) => c.id));
+      } else {
+        setBenchmarkCases(FALLBACK_BENCHMARK_CASES);
+        setSelectedCaseIds(FALLBACK_BENCHMARK_CASES.map((c) => c.id));
+      }
     } catch (err: unknown) {
-      console.error("Failed to load benchmark cases:", err);
+      console.warn("Backend offline or unable to load benchmark cases, using local benchmark suite:", err);
+      setBenchmarkCases(FALLBACK_BENCHMARK_CASES);
+      setSelectedCaseIds(FALLBACK_BENCHMARK_CASES.map((c) => c.id));
+      setError(
+        "Notice: Backend API is currently offline. Loaded default benchmark test cases. Start FastAPI backend (uvicorn backend.main:app --port 8080) to run evaluations."
+      );
     } finally {
       setLoadingCases(false);
     }
@@ -73,15 +126,15 @@ export function EvalSection() {
   const loadHistory = async (autoSelectLatest = true) => {
     try {
       setLoadingHistory(true);
-      setError(null);
       const res = await fetchEvalHistory(25);
       setHistoryRuns(res.runs || []);
 
       if (autoSelectLatest && res.runs && res.runs.length > 0 && !selectedRun) {
         loadRunDetails(res.runs[0].id);
       }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load evaluation history");
+    } catch {
+      // History will be empty if not logged in or backend offline; don't overwrite benchmark status
+      setHistoryRuns([]);
     } finally {
       setLoadingHistory(false);
     }
@@ -248,9 +301,20 @@ export function EvalSection() {
 
         {/* Status / Notifications */}
         {error && (
-          <div className="mt-4 p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
-            <span>{error}</span>
+          <div className="mt-4 p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+              <span>{error}</span>
+            </div>
+            <button
+              onClick={() => {
+                loadBenchmarkCases();
+                loadHistory();
+              }}
+              className="px-3 py-1 text-xs font-semibold rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/60 dark:hover:bg-rose-800/80 text-rose-800 dark:text-rose-200 transition-colors shrink-0"
+            >
+              Retry Connection
+            </button>
           </div>
         )}
 

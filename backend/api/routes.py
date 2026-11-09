@@ -1,7 +1,7 @@
 import logging
 from pathlib import Path
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, UploadFile, File, HTTPException, Header, Query
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Header, Query, Depends, status
 
 try:
     from backend.core.config import get_settings
@@ -21,6 +21,17 @@ try:
         get_evaluation_history,
         get_evaluation_run_details,
     )
+    from backend.services.auth import (
+        create_user,
+        authenticate_user,
+        create_access_token,
+        list_users,
+        update_user_role,
+        get_current_user,
+        get_current_user_optional,
+        require_roles,
+        UserContext,
+    )
     from backend.api.schemas import (
         ChatRequest,
         ChatResponse,
@@ -39,6 +50,12 @@ try:
         EvalHistoryResponse,
         EvalHistoryItem,
         TriggerEvalRequest,
+        SignupRequest,
+        LoginRequest,
+        TokenResponse,
+        UserResponse,
+        UserListResponse,
+        UserRoleUpdateRequest,
     )
 except ImportError:
     from core.config import get_settings
@@ -58,6 +75,17 @@ except ImportError:
         get_evaluation_history,
         get_evaluation_run_details,
     )
+    from services.auth import (
+        create_user,
+        authenticate_user,
+        create_access_token,
+        list_users,
+        update_user_role,
+        get_current_user,
+        get_current_user_optional,
+        require_roles,
+        UserContext,
+    )
     from api.schemas import (
         ChatRequest,
         ChatResponse,
@@ -76,6 +104,12 @@ except ImportError:
         EvalHistoryResponse,
         EvalHistoryItem,
         TriggerEvalRequest,
+        SignupRequest,
+        LoginRequest,
+        TokenResponse,
+        UserResponse,
+        UserListResponse,
+        UserRoleUpdateRequest,
     )
 
 logger = logging.getLogger(__name__)
@@ -84,6 +118,138 @@ settings = get_settings()
 router = APIRouter(prefix="/api")
 
 
+def verify_admin_or_superadmin(
+    current_user: Optional[UserContext],
+    x_admin_key: str,
+    action_description: str,
+) -> str:
+    """Helper to verify administrative authorization via JWT role or X-Admin-Key."""
+    if current_user and current_user.role in {"admin", "superadmin"}:
+        return current_user.role
+    if x_admin_key and x_admin_key == settings.admin_api_key:
+        return "admin_key"
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=(
+            f"Access forbidden: Admin or Superadmin role clearance (or valid X-Admin-Key) "
+            f"is required to {action_description}."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Authentication & Role-Based Access Control (RBAC)
+# ---------------------------------------------------------------------------
+@router.post(
+    "/auth/signup",
+    response_model=UserResponse,
+    summary="User Registration",
+    description="Register a new employee account with email, password, and assigned role (defaults to 'user').",
+    tags=["Authentication & RBAC"],
+)
+def signup(payload: SignupRequest):
+    try:
+        user = create_user(
+            email=payload.email,
+            password=payload.password,
+            role=payload.role or "user",
+        )
+        return UserResponse(**user)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve)) from ve
+    except Exception as exc:
+        logger.exception("Error during user signup")
+        raise HTTPException(status_code=500, detail=f"Registration failed: {str(exc)}") from exc
+
+
+@router.post(
+    "/auth/login",
+    response_model=TokenResponse,
+    summary="User Login",
+    description="Authenticate with corporate email and password to receive a signed JWT access token.",
+    tags=["Authentication & RBAC"],
+)
+def login(payload: LoginRequest):
+    user = authenticate_user(payload.email, payload.password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid corporate email or password.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    access_token = create_access_token({
+        "sub": str(user["id"]),
+        "email": user["email"],
+        "role": user["role"],
+    })
+
+    return TokenResponse(
+        access_token=access_token,
+        token_type="bearer",
+        role=user["role"],
+        email=user["email"],
+        user_id=user["id"],
+    )
+
+
+@router.get(
+    "/auth/me",
+    response_model=UserResponse,
+    summary="Get Current User Profile",
+    description="Retrieve profile details and role clearance of the currently authenticated user.",
+    tags=["Authentication & RBAC"],
+)
+def get_me(current_user: UserContext = Depends(get_current_user)):
+    return UserResponse(
+        id=current_user.id,
+        email=current_user.email,
+        role=current_user.role,
+        created_at="",
+        is_active=current_user.is_active,
+    )
+
+
+@router.get(
+    "/auth/users",
+    response_model=UserListResponse,
+    summary="List Registered Users (Superadmin Only)",
+    description="Retrieve all registered users and their current role clearances. Requires Superadmin role.",
+    tags=["Authentication & RBAC"],
+)
+def get_users(
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user: UserContext = Depends(require_roles(["superadmin"])),
+):
+    users = list_users(limit=limit)
+    items = [UserResponse(**u) for u in users]
+    return UserListResponse(total=len(items), users=items)
+
+
+@router.put(
+    "/auth/users/{user_id}/role",
+    response_model=UserResponse,
+    summary="Update User Role Clearance (Superadmin Only)",
+    description="Promote or demote a user's role clearance level (superadmin, admin, user). Requires Superadmin role.",
+    tags=["Authentication & RBAC"],
+)
+def update_role(
+    user_id: int,
+    payload: UserRoleUpdateRequest,
+    current_user: UserContext = Depends(require_roles(["superadmin"])),
+):
+    try:
+        updated = update_user_role(user_id, payload.role)
+        if not updated:
+            raise HTTPException(status_code=404, detail=f"User #{user_id} not found.")
+        return UserResponse(**updated)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve)) from ve
+
+
+# ---------------------------------------------------------------------------
+# System Health & Observability Status
+# ---------------------------------------------------------------------------
 @router.get(
     "/health",
     response_model=HealthResponse,
@@ -104,6 +270,9 @@ def health():
     }
 
 
+# ---------------------------------------------------------------------------
+# Chat & Agentic RAG Endpoint (Protected with RBAC Retrieval Guardrails)
+# ---------------------------------------------------------------------------
 @router.post(
     "/chat",
     response_model=ChatResponse,
@@ -111,16 +280,20 @@ def health():
     description=(
         "Submit an IT support question. The agent uses LangGraph to route between private knowledge base "
         "and direct answer, grades retrieved evidence, falls back to web search when necessary, "
-        "rewrites queries when evidence is insufficient, and returns a verified answer with execution trace."
+        "rewrites queries when evidence is insufficient, and enforces RBAC so unauthorized queries are blocked."
     ),
     responses={
         500: {"model": ErrorResponse, "description": "Internal server or LLM processing failure"},
     },
     tags=["Chat & Agentic RAG"],
 )
-def chat(payload: ChatRequest):
+def chat(
+    payload: ChatRequest,
+    current_user: Optional[UserContext] = Depends(get_current_user_optional),
+):
     try:
-        result = ask(payload.question)
+        user_role = current_user.role if current_user else "user"
+        result = ask(payload.question, user_role=user_role)
         trace_data = result.get("trace", [])
         source_used = result.get("source_used", "unknown")
         run_id = result.get("run_id")
@@ -162,32 +335,36 @@ def chat(payload: ChatRequest):
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+# ---------------------------------------------------------------------------
+# Knowledge Ingestion (Admin & Superadmin Protected)
+# ---------------------------------------------------------------------------
 @router.post(
     "/ingest",
     response_model=IngestResponse,
-    summary="Ingest Document into Knowledge Base",
+    summary="Ingest Document into Knowledge Base (Admin/Superadmin)",
     description=(
         "Upload a support document (PDF, TXT, Markdown, or DOCX). The file will be parsed, "
         "split into overlapping text chunks, converted into vector embeddings, and stored in Pinecone. "
-        "Requires the admin API key passed in the 'X-Admin-Key' header."
+        "Requires Admin/Superadmin JWT role or valid X-Admin-Key."
     ),
     responses={
         400: {"model": ErrorResponse, "description": "Unsupported file format"},
-        401: {"model": ErrorResponse, "description": "Unauthorized - invalid admin key"},
+        403: {"model": ErrorResponse, "description": "Forbidden - requires Admin/Superadmin clearance"},
         500: {"model": ErrorResponse, "description": "Document parsing or indexing failure"},
     },
     tags=["Knowledge Ingestion"],
 )
 async def ingest(
     file: UploadFile = File(..., description="Document file to upload and index into the private KB"),
+    min_role: str = Form(default="user", description="Minimum role clearance required to access this document (user, admin, superadmin)"),
     x_admin_key: str = Header(
         default="",
         alias="X-Admin-Key",
-        description="Admin API key required to authorize document ingestion",
+        description="Admin API key required to authorize document ingestion if not signed in as Admin",
     ),
+    current_user: Optional[UserContext] = Depends(get_current_user_optional),
 ):
-    if x_admin_key != settings.admin_api_key:
-        raise HTTPException(status_code=401, detail="Invalid admin key")
+    verify_admin_or_superadmin(current_user, x_admin_key, "ingest enterprise documentation")
 
     filename = file.filename or "uploaded_document"
     suffix = Path(filename).suffix.lower()
@@ -207,10 +384,10 @@ async def ingest(
 
         docs = load_file(dest)
         chunks = chunk_documents(docs)
-        ids = add_documents(chunks)
+        ids = add_documents(chunks, min_role=min_role)
 
         return IngestResponse(
-            message="Document indexed successfully",
+            message=f"Document indexed successfully with role clearance '{min_role}'",
             file=dest.name,
             chunks=len(chunks),
             ids_created=len(ids),
@@ -233,10 +410,13 @@ def supported_formats():
     return SupportedFormatsResponse(supported_formats=sorted(list(SUPPORTED)))
 
 
+# ---------------------------------------------------------------------------
+# Audit Logs & Feedback (Admin & Superadmin Protected)
+# ---------------------------------------------------------------------------
 @router.get(
     "/audit",
     response_model=AuditLogResponse,
-    summary="Get Query Audit Trail",
+    summary="Get Query Audit Trail (Admin/Superadmin)",
     description="Retrieve recent query execution records including timestamps, user queries, routing sources, and reasoning traces.",
     tags=["Audit & Monitoring"],
 )
@@ -247,7 +427,11 @@ def audit_logs(
         le=500,
         description="Maximum number of audit records to retrieve (default: 50, max: 500)",
     ),
+    x_admin_key: str = Header(default="", alias="X-Admin-Key"),
+    current_user: Optional[UserContext] = Depends(get_current_user_optional),
 ):
+    verify_admin_or_superadmin(current_user, x_admin_key, "access audit logs")
+
     try:
         records = get_audit_logs(limit=limit)
         entries = [
@@ -278,34 +462,41 @@ def audit_logs(
     tags=["Audit & Monitoring"],
 )
 def submit_feedback(payload: FeedbackRequest):
+    ls_success = False
+    audit_success = False
+
     try:
-        recorded_ls = record_feedback(
+        ls_success = record_feedback(
             run_id=payload.run_id,
             score=payload.score,
             comment=payload.comment,
             key=payload.key,
         )
-        recorded_db = update_audit_feedback(
+    except Exception as e:
+        logger.warning(f"Could not record feedback to LangSmith for run {payload.run_id}: {e}")
+
+    try:
+        audit_success = update_audit_feedback(
             run_id=payload.run_id,
             score=payload.score,
             comment=payload.comment,
         )
-        return FeedbackResponse(
-            status="ok",
-            run_id=payload.run_id,
-            recorded_in_langsmith=recorded_ls,
-            recorded_in_audit_db=recorded_db,
-        )
-    except Exception as exc:
-        logger.exception("Error recording user feedback")
-        raise HTTPException(status_code=500, detail=f"Failed to submit feedback: {str(exc)}") from exc
+    except Exception as e:
+        logger.warning(f"Could not update audit database feedback for run {payload.run_id}: {e}")
+
+    return FeedbackResponse(
+        status="ok",
+        run_id=payload.run_id,
+        recorded_in_langsmith=ls_success,
+        recorded_in_audit_db=audit_success,
+    )
 
 
 @router.get(
     "/observability/status",
     response_model=ObservabilityStatusResponse,
-    summary="LangSmith Observability Status",
-    description="Inspect LangSmith connection status, active project, and dashboard link.",
+    summary="Get Observability / LangSmith Status",
+    description="Retrieve connection status, active project details, and dashboard URLs for LangSmith tracing.",
     tags=["Audit & Monitoring"],
 )
 def observability_status():
@@ -313,7 +504,7 @@ def observability_status():
 
 
 # ---------------------------------------------------------------------------
-# RAGAS Automated Evaluation Endpoints
+# RAGAS Evaluation Endpoints (Admin & Superadmin Protected)
 # ---------------------------------------------------------------------------
 @router.get(
     "/eval/benchmark",
@@ -322,24 +513,34 @@ def observability_status():
     description="Retrieve curated golden benchmark questions, ground truths, and categories for RAGAS evaluation.",
     tags=["RAGAS Evaluation"],
 )
-def eval_benchmark_cases():
+def eval_benchmark_cases(
+    x_admin_key: str = Header(default="", alias="X-Admin-Key"),
+    current_user: Optional[UserContext] = Depends(get_current_user_optional),
+):
     return get_benchmark_dataset()
 
 
 @router.post(
     "/eval/run",
     response_model=EvalRunResponse,
-    summary="Run RAGAS Evaluation Benchmark",
+    summary="Run RAGAS Evaluation Benchmark (Admin/Superadmin)",
     description=(
         "Execute the Agentic RAG pipeline across the Golden Benchmark suite, compute RAGAS metrics "
         "(Faithfulness, Answer Relevancy, Context Precision, Context Recall), and stream evaluator traces and feedback to LangSmith."
     ),
     responses={
+        403: {"model": ErrorResponse, "description": "Forbidden - requires Admin/Superadmin clearance"},
         500: {"model": ErrorResponse, "description": "Evaluation execution failure"},
     },
     tags=["RAGAS Evaluation"],
 )
-def run_evaluation(payload: Optional[TriggerEvalRequest] = None):
+def run_evaluation(
+    payload: Optional[TriggerEvalRequest] = None,
+    x_admin_key: str = Header(default="", alias="X-Admin-Key"),
+    current_user: Optional[UserContext] = Depends(get_current_user_optional),
+):
+    verify_admin_or_superadmin(current_user, x_admin_key, "execute RAGAS evaluations")
+
     try:
         test_case_ids = payload.test_case_ids if payload else None
         experiment_name = payload.experiment_name if payload else None
@@ -356,13 +557,17 @@ def run_evaluation(payload: Optional[TriggerEvalRequest] = None):
 @router.get(
     "/eval/history",
     response_model=EvalHistoryResponse,
-    summary="Get RAGAS Evaluation History",
+    summary="Get RAGAS Evaluation History (Admin/Superadmin)",
     description="Retrieve historical RAGAS benchmark runs, aggregate scores, token counts, and costs.",
     tags=["RAGAS Evaluation"],
 )
 def eval_history(
     limit: int = Query(default=20, ge=1, le=100, description="Maximum number of historical runs to retrieve"),
+    x_admin_key: str = Header(default="", alias="X-Admin-Key"),
+    current_user: Optional[UserContext] = Depends(get_current_user_optional),
 ):
+    verify_admin_or_superadmin(current_user, x_admin_key, "view evaluation history")
+
     try:
         history = get_evaluation_history(limit=limit)
         items = [EvalHistoryItem(**h) for h in history]
@@ -375,17 +580,22 @@ def eval_history(
 @router.get(
     "/eval/history/{run_id}",
     response_model=EvalRunResponse,
-    summary="Get Evaluation Run Details",
+    summary="Get Evaluation Run Details (Admin/Superadmin)",
     description="Retrieve detailed breakdown and individual question scores for a specific RAGAS evaluation run.",
     responses={
+        403: {"model": ErrorResponse, "description": "Forbidden - requires Admin/Superadmin clearance"},
         404: {"model": ErrorResponse, "description": "Evaluation run not found"},
     },
     tags=["RAGAS Evaluation"],
 )
-def eval_run_details(run_id: int):
+def eval_run_details(
+    run_id: int,
+    x_admin_key: str = Header(default="", alias="X-Admin-Key"),
+    current_user: Optional[UserContext] = Depends(get_current_user_optional),
+):
+    verify_admin_or_superadmin(current_user, x_admin_key, "view evaluation run breakdown")
+
     details = get_evaluation_run_details(run_id)
     if not details:
         raise HTTPException(status_code=404, detail=f"Evaluation run #{run_id} not found")
     return details
-
-

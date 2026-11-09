@@ -152,3 +152,40 @@ export interface TriggerEvalRequest {
   test_case_ids?: string[];
   experiment_name?: string;
 }
+
+// ---------------------------------------------------------------------------
+// Authentication & RBAC Types
+// ---------------------------------------------------------------------------
+export type UserRole = "superadmin" | "admin" | "user";
+
+export interface User {
+  id: number;
+  email: string;
+  role: UserRole;
+  created_at?: string;
+  is_active?: boolean;
+}
+
+export interface SignupRequest {
+  email: string;
+  password: string;
+  role?: UserRole;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  role: UserRole;
+  email: string;
+  user_id: number;
+}
+
+export interface UserListResponse {
+  total: number;
+  users: User[];
+}

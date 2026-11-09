@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Optional, Literal
 from pydantic import BaseModel, Field
 
 
@@ -321,5 +321,49 @@ class EvalHistoryResponse(BaseModel):
 class TriggerEvalRequest(BaseModel):
     test_case_ids: Optional[List[str]] = Field(default=None, description="Optional subset of test case IDs to evaluate")
     experiment_name: Optional[str] = Field(default=None, description="Optional custom experiment name")
+
+
+# ---------------------------------------------------------------------------
+# Authentication & Role-Based Access Control (RBAC) Schemas
+# ---------------------------------------------------------------------------
+class SignupRequest(BaseModel):
+    email: str = Field(..., description="Corporate employee email address", json_schema_extra={"example": "alice@novaretail.internal"})
+    password: str = Field(..., min_length=6, description="Account password (min 6 characters)", json_schema_extra={"example": "SecurePass123!"})
+    role: Optional[Literal["superadmin", "admin", "user"]] = Field(
+        default="user",
+        description="Assigned role: superadmin, admin, or user (defaults to user)",
+        json_schema_extra={"example": "user"},
+    )
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., description="Corporate employee email address", json_schema_extra={"example": "superadmin@novaretail.internal"})
+    password: str = Field(..., description="Account password", json_schema_extra={"example": "SuperAdmin123!"})
+
+
+class TokenResponse(BaseModel):
+    access_token: str = Field(..., description="Signed Bearer JWT access token")
+    token_type: str = Field(default="bearer", description="Token scheme (bearer)")
+    role: str = Field(..., description="User role clearance (superadmin, admin, user)", json_schema_extra={"example": "user"})
+    email: str = Field(..., description="User email address")
+    user_id: int = Field(..., description="User ID in database")
+
+
+class UserResponse(BaseModel):
+    id: int = Field(..., description="User ID")
+    email: str = Field(..., description="User email address")
+    role: str = Field(..., description="User role clearance (superadmin, admin, user)")
+    created_at: str = Field(..., description="Account creation timestamp")
+    is_active: bool = Field(default=True, description="Account status")
+
+
+class UserListResponse(BaseModel):
+    total: int = Field(..., description="Total users count")
+    users: List[UserResponse] = Field(..., description="List of registered users")
+
+
+class UserRoleUpdateRequest(BaseModel):
+    role: Literal["superadmin", "admin", "user"] = Field(..., description="New role clearance level")
+
 
 

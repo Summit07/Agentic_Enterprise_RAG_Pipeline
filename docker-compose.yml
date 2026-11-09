@@ -20,12 +20,17 @@ services:
       - TOP_K=${TOP_K:-4}
       - MAX_RETRIES=${MAX_RETRIES:-1}
       - ADMIN_API_KEY=${ADMIN_API_KEY:-change-me}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-enterprise-rag-jwt-secret-key-2026-production-ready}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       - PYTHONUNBUFFERED=1
       # LangSmith Observability
       - LANGCHAIN_TRACING_V2=${LANGCHAIN_TRACING_V2:-false}
       - LANGCHAIN_API_KEY=${LANGCHAIN_API_KEY:-}
       - LANGCHAIN_PROJECT=${LANGCHAIN_PROJECT:-enterprise-it-support-rag}
       - LANGCHAIN_ENDPOINT=${LANGCHAIN_ENDPOINT:-https://api.smith.langchain.com}
+    depends_on:
+      redis:
+        condition: service_healthy
     env_file:
       - path: .env
         required: false
@@ -71,6 +76,26 @@ services:
     networks:
       - app-network
 
+  redis:
+    image: redis:7-alpine
+    container_name: enterprise-rag-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    networks:
+      - app-network
+
 networks:
   app-network:
     driver: bridge
+
+volumes:
+  redis-data:
+    driver: local

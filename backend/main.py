@@ -24,29 +24,38 @@ try:
     from backend.api.routes import router
     from backend.core.config import get_settings, BASE_DIR
     from backend.core.logging import configure_logging
+    from backend.core.ratelimit import RateLimitMiddleware
     from backend.services.audit import init_db
     from backend.services.observability import setup_langsmith
     from backend.services.evaluation import init_eval_db
+    from backend.services.auth import init_auth_db
 except ImportError:
     from api.routes import router
     from core.config import get_settings, BASE_DIR
     from core.logging import configure_logging
+    from core.ratelimit import RateLimitMiddleware
     from services.audit import init_db
     from services.observability import setup_langsmith
     from services.evaluation import init_eval_db
+    from services.auth import init_auth_db
 
-# Initialize logging, database, LangSmith observability, and evaluation repository
+# Initialize logging, database, LangSmith observability, evaluation repository, and auth DB
 configure_logging()
 settings = get_settings()
 init_db()
 init_eval_db()
+init_auth_db()
 setup_langsmith()
 
 # OpenAPI / Swagger Tags Metadata
 tags_metadata = [
     {
+        "name": "Authentication & RBAC",
+        "description": "JWT-based signup, login, profile inspection, and role-based access control (superadmin, admin, user).",
+    },
+    {
         "name": "Chat & Agentic RAG",
-        "description": "Endpoints to interact with the LangGraph IT Support Agent. Handles private KB retrieval, grading, web search fallback, and query rewriting.",
+        "description": "Endpoints to interact with the LangGraph IT Support Agent. Handles private KB retrieval, grading, web search fallback, query rewriting, and RBAC guardrails.",
     },
     {
         "name": "Knowledge Ingestion",
@@ -98,10 +107,19 @@ An autonomous, self-reflective enterprise IT support agent built with **FastAPI*
     },
 )
 
-# Enable CORS for Next.js frontend (development & production)
+# Router-level DDoS Rate Limiting Middleware (5 req/min auth, 300 req/min general)
+app.add_middleware(RateLimitMiddleware)
+
+# Enable CORS for Next.js frontend (Must be outermost middleware so that all responses receive CORS headers)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+        "*",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

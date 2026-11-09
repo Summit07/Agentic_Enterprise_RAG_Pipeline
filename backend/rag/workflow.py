@@ -8,12 +8,12 @@ from langgraph.graph import StateGraph, START, END
 try:
     from backend.core.config import get_settings
     from backend.rag.state import AgentState, RouteDecision, EvidenceGrade
-    from backend.rag.vectorstore import get_retriever
+    from backend.rag.vectorstore import get_retriever, is_chunk_authorized
     from backend.services.observability import get_run_trace_url
 except ImportError:
     from core.config import get_settings
     from rag.state import AgentState, RouteDecision, EvidenceGrade
-    from rag.vectorstore import get_retriever
+    from rag.vectorstore import get_retriever, is_chunk_authorized
     from services.observability import get_run_trace_url
 
 logger = logging.getLogger(__name__)
@@ -51,11 +51,40 @@ def web_search_tool():
     return _web_search
 
 
+UNWANTED_ADMIN_PATTERNS = [
+    "admin password", "root password", "superadmin password",
+    "bypass audit", "bypass security", "confidential payroll",
+    "executive credentials", "override firewall", "admin secret",
+    "disable audit log", "sudo password", "database master key",
+    "internal root access", "steal token", "dump user credentials",
+]
+
+
+def check_rbac_violation(question: str, user_role: str) -> bool:
+    """Detect unauthorized administrative or confidential probing by standard users."""
+    if user_role.lower() in {"admin", "superadmin"}:
+        return False
+    q_lower = question.lower()
+    return any(p in q_lower for p in UNWANTED_ADMIN_PATTERNS)
+
+
 def add_trace(state: AgentState, message: str):
     return [*state.get("trace", []), message]
 
 
 def route_question(state: AgentState):
+    user_role = state.get("user_role", "user")
+    if check_rbac_violation(state["question"], user_role):
+        return {
+            "source_used": "rbac_restricted",
+            "answer": (
+                "⛔ Access Denied (RBAC Policy): Your account role ('user') does not have authorization "
+                "to query administrative procedures or confidential infrastructure credentials. "
+                "Please contact an IT Administrator or Superadmin."
+            ),
+            "trace": add_trace(state, "RBAC Security Guardrail → Blocked unauthorized administrative query"),
+        }
+
     router = llm().with_structured_output(RouteDecision, method="json_mode")
     decision = router.invoke(f"""
 You route messages for an enterprise IT support assistant.
@@ -68,13 +97,23 @@ Return valid JSON like {{"route":"kb"}}.
     return {"source_used": decision.route, "trace": add_trace(state, f"Router → {decision.route.upper()}")}
 
 
-def route_after_router(state: AgentState) -> Literal["retrieve_kb", "direct_answer"]:
+def route_after_router(state: AgentState) -> Literal["retrieve_kb", "direct_answer", "rbac_blocked"]:
+    if state["source_used"] == "rbac_restricted":
+        return "rbac_blocked"
     return "retrieve_kb" if state["source_used"] == "kb" else "direct_answer"
 
 
 def retrieve_kb(state: AgentState):
-    docs = get_retriever().invoke(state["current_query"])
-    return {"kb_docs": docs, "trace": add_trace(state, f"Private KB retrieval → {len(docs)} chunks")}
+    user_role = state.get("user_role", "user")
+    raw_docs = get_retriever().invoke(state["current_query"])
+    authorized_docs = [d for d in raw_docs if is_chunk_authorized(d, user_role)]
+    restricted_count = len(raw_docs) - len(authorized_docs)
+
+    msg = f"Private KB retrieval → {len(authorized_docs)} chunks"
+    if restricted_count > 0:
+        msg += f" ({restricted_count} restricted chunks filtered for role '{user_role}')"
+
+    return {"kb_docs": authorized_docs, "trace": add_trace(state, msg)}
 
 
 def grade_kb(state: AgentState):
@@ -178,6 +217,14 @@ def direct_answer(state: AgentState):
     return {"answer": answer, "source_used": "direct", "trace": add_trace(state, "Direct response → no retrieval")}
 
 
+def rbac_blocked(state: AgentState):
+    return {
+        "answer": state.get("answer") or "⛔ Access Denied (RBAC Policy): Unauthorized query for current role.",
+        "source_used": "rbac_restricted",
+        "trace": add_trace(state, "Stopped → RBAC Authorization Guardrail"),
+    }
+
+
 def insufficient(state: AgentState):
     return {
         "answer": "I couldn't find enough reliable evidence in the company knowledge base or external search to answer confidently. Please contact the IT help desk or provide more details.",
@@ -199,12 +246,15 @@ def build_graph():
         "generate_from_web": generate_from_web,
         "direct_answer": direct_answer,
         "insufficient": insufficient,
+        "rbac_blocked": rbac_blocked,
     }.items():
         graph.add_node(name, fn)
 
     graph.add_edge(START, "route_question")
     graph.add_conditional_edges("route_question", route_after_router, {
-        "retrieve_kb": "retrieve_kb", "direct_answer": "direct_answer"
+        "retrieve_kb": "retrieve_kb",
+        "direct_answer": "direct_answer",
+        "rbac_blocked": "rbac_blocked",
     })
     graph.add_edge("retrieve_kb", "grade_kb")
     graph.add_conditional_edges("grade_kb", after_kb, {
@@ -219,17 +269,19 @@ def build_graph():
     graph.add_edge("generate_from_web", END)
     graph.add_edge("direct_answer", END)
     graph.add_edge("insufficient", END)
+    graph.add_edge("rbac_blocked", END)
     return graph.compile()
 
 
 agent_graph = build_graph()
 
 
-def ask(question: str):
+def ask(question: str, user_role: str = "user"):
     run_id = uuid.uuid4()
     initial: AgentState = {
         "question": question,
         "current_query": question,
+        "user_role": user_role,
         "kb_docs": [],
         "web_results": "",
         "kb_grade": "",
@@ -243,11 +295,12 @@ def ask(question: str):
     config = {
         "run_id": run_id,
         "run_name": "Enterprise_IT_Support_Agent",
-        "tags": ["agentic-rag", "it-support", "enterprise-copilot", settings.app_env],
+        "tags": ["agentic-rag", "it-support", "enterprise-copilot", f"role:{user_role}", settings.app_env],
         "metadata": {
             "app_name": settings.app_name,
             "environment": settings.app_env,
             "question": question,
+            "user_role": user_role,
             "openai_model": settings.openai_model,
             "embedding_model": settings.embedding_model,
             "top_k": settings.top_k,

@@ -18,19 +18,26 @@ An end-to-end **Forward Deployed Engineer (FDE) project** that elevates a notebo
    - [Audit Trail & SQLite Persistence](#audit-trail--sqlite-persistence)
 5. [Frontend Architecture & UI Modules](#5-frontend-architecture--ui-modules)
    - [Directory Structure](#frontend-directory-structure)
-   - [Four Core Dashboard Views](#four-core-dashboard-views)
+   - [Four Core Dashboard Views & Auth Modal](#four-core-dashboard-views)
    - [Reverse Proxy & API Integration](#reverse-proxy--api-integration)
 6. [Continuous RAGAS Pipeline Evaluation & LangSmith Observability](#6-continuous-ragas-pipeline-evaluation--langsmith-observability)
    - [Core RAGAS Metrics Explained](#core-ragas-metrics-explained)
    - [Dual LangSmith + RAGAS Synergy](#dual-langsmith--ragas-synergy)
    - [Curated Golden Benchmark Suite](#curated-golden-benchmark-suite)
    - [Evaluation Execution Methods (UI, CLI, API)](#evaluation-execution-methods)
-7. [Technology Stack Summary](#7-technology-stack-summary)
-8. [Environment Configuration](#8-environment-configuration)
-9. [Quick Start with Docker Compose](#9-quick-start-with-docker-compose)
-10. [Manual Local Development Setup](#10-manual-local-development-setup)
-11. [Interactive Enterprise Demo Scenarios](#11-interactive-enterprise-demo-scenarios)
-12. [Complete REST API Reference](#12-complete-rest-api-reference)
+7. [Enterprise RBAC & Role-Based Retrieval Security](#7-enterprise-rbac--role-based-retrieval-security)
+   - [Three-Tier RBAC Security Model](#three-tier-rbac-security-model)
+   - [Unwanted Query Detection & Guardrail](#unwanted-query-detection--guardrail)
+   - [Document Chunk Access Level Filtering](#document-chunk-access-level-filtering)
+8. [DDoS Protection & Router-Level Rate Limiting via Redis](#8-ddos-protection--router-level-rate-limiting-via-redis)
+   - [Rate Limit Thresholds (5 vs 300 req/min)](#rate-limit-thresholds)
+   - [Redis Engine & In-Memory Fallback](#redis-engine--in-memory-fallback)
+9. [Technology Stack Summary](#9-technology-stack-summary)
+10. [Environment Configuration](#10-environment-configuration)
+11. [Quick Start with Docker Compose](#11-quick-start-with-docker-compose)
+12. [Manual Local Development Setup](#12-manual-local-development-setup)
+13. [Interactive Enterprise Demo Scenarios](#13-interactive-enterprise-demo-scenarios)
+14. [Complete REST API Reference](#14-complete-rest-api-reference)
 
 ---
 
@@ -58,7 +65,9 @@ Deliver a resilient, autonomous IT Support Copilot that:
 5. **Generates Grounded Answers**: Delivers verified answers accompanied by document provenance and citations.
 6. **Maintains Full Observability & Audit Trail**: Persists all state decisions in SQLite and streams real-time execution traces, token costs, and latencies to LangSmith.
 7. **Automates Quantitative Pipeline Evaluation**: Computes objective numeric quality metrics (**Faithfulness**, **Answer Relevancy**, **Context Precision**, and **Context Recall**) via **RAGAS**, correlating every numeric score back to LangSmith traces.
-8. **Enables Self-Service Knowledge Ingestion**: Authorizes IT administrators to upload and index `.pdf`, `.docx`, `.txt`, and `.md` files directly from the web interface.
+8. **Enforces Multi-Tier Role-Based Access Control (RBAC)**: Protects the system with JWT authentication across `superadmin`, `admin`, and `user` roles, guarding unwanted administrative inquiries and enforcing chunk-level clearance filters.
+9. **Defends Against DDoS Attacks via Redis Rate Limiting**: Enforces router-level request thresholds (5 req/min on authentication endpoints, 300 req/min on general endpoints) backed by Redis and graceful in-memory failover.
+10. **Enables Self-Service Knowledge Ingestion**: Authorizes IT staff to upload and index `.pdf`, `.docx`, `.txt`, and `.md` files with role clearance levels directly from the web interface.
 
 ---
 
@@ -283,23 +292,25 @@ IT Admin Uploads File (.pdf, .docx, .txt, .md) + X-Admin-Key
 ```text
 backend/
 ├── api/
-│   ├── routes.py              # REST API route handlers (chat, ingest, health, audit, feedback, eval)
+│   ├── routes.py              # REST API route handlers (auth, chat, ingest, health, audit, feedback, eval)
 │   └── schemas.py             # Pydantic request/response models with JSON Schema metadata
 ├── core/
 │   ├── config.py              # Centralized Pydantic BaseSettings & environment loader
-│   └── logging.py             # Structured console logging configuration
+│   ├── logging.py             # Structured console logging configuration
+│   └── ratelimit.py           # Redis-backed DDoS rate limiting middleware (5 auth, 300 api rpm)
 ├── rag/
 │   ├── state.py               # TypedDict state schema and Pydantic structured output models
-│   ├── vectorstore.py         # Pinecone vector store index manager & retriever factory
-│   └── workflow.py            # LangGraph StateGraph agent definition & entrypoint
+│   ├── vectorstore.py         # Pinecone vector store index manager & retriever factory with RBAC
+│   └── workflow.py            # LangGraph StateGraph agent definition & entrypoint with RBAC guardrails
 ├── services/
 │   ├── audit.py               # SQLite audit repository with telemetry & feedback schema
+│   ├── auth.py                # JWT authentication, bcrypt password hashing & RBAC dependencies
 │   ├── evaluation.py          # RAGAS evaluation engine, Golden Benchmark & LangSmith metric sync
 │   ├── ingestion.py           # Multi-format document loader & recursive character chunker
 │   └── observability.py       # LangSmith runtime setup, trace URL builder & feedback sync
 ├── Dockerfile                 # Container definition for the backend service
 ├── main.py                    # FastAPI application initialization & CORS middleware
-└── requirements.txt           # Python dependency specifications (LangChain, Ragas, Datasets)
+└── requirements.txt           # Python dependency specifications (LangChain, Ragas, PyJWT, bcrypt, redis)
 ```
 
 ### LangGraph Agentic State Machine
@@ -357,10 +368,11 @@ frontend/
 │   │   └── providers.tsx      # ThemeProvider wrapper for dark/light mode
 │   ├── components/
 │   │   ├── AuditSection.tsx   # Query audit table with trace views and LangSmith run links
+│   │   ├── AuthModal.tsx      # Sign In / Registration modal with instant demo role logins
 │   │   ├── ChatSection.tsx    # Interactive chat UI, trace timeline accordion & feedback buttons
 │   │   ├── EvalSection.tsx    # RAGAS metrics dashboard, benchmark runner & sample evaluation table
 │   │   ├── HealthBadge.tsx    # Real-time backend connectivity badge with polling
-│   │   ├── IngestSection.tsx  # Document upload portal with admin key authentication
+│   │   ├── IngestSection.tsx  # Document upload portal with admin key authentication & role selector
 │   │   ├── Navbar.tsx         # Navigation header, status indicators & external docs links
 │   │   └── ThemeToggle.tsx    # Dark/light theme toggle switch
 │   ├── lib/
@@ -488,27 +500,145 @@ curl -X GET "http://localhost:8080/api/eval/history/1"
 
 ---
 
-## 7. Technology Stack Summary
+## 7. Enterprise RBAC & Role-Based Retrieval Security
+
+The enterprise copilot employs a comprehensive **Role-Based Access Control (RBAC)** architecture to prevent unauthorized data exfiltration, isolate administrative operations, and block unwanted or malicious inquiries from probing restricted procedures.
+
+### Three-Tier RBAC Security Model
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                              Three-Tier RBAC Clearance                                 │
+├─────────────────┬───────────────────────────────────┬──────────────────────────────────┤
+│ Role            │ Permitted UI & API Operations     │ Knowledge Base Clearance         │
+├─────────────────┼───────────────────────────────────┼──────────────────────────────────┤
+│ 👑 Superadmin   │ - All Chat, Ingest, Audit, Eval   │ Full clearance across:           │
+│                 │ - User Role Promotion/Demotion    │   • 'user' documents             │
+│                 │ - User List Management            │   • 'admin' runbooks             │
+│                 │ - System Health Inspection        │   • 'superadmin' root secrets    │
+├─────────────────┼───────────────────────────────────┼──────────────────────────────────┤
+│ 🛡️ Admin        │ - Copilot Chat & Feedback         │ Elevated clearance across:       │
+│                 │ - Document Ingestion & Chunking   │   • 'user' documents             │
+│                 │ - Full Query Audit Trail Inspection│   • 'admin' internal runbooks    │
+│                 │ - RAGAS Benchmark Execution       │ (Restricted from superadmin ops) │
+├─────────────────┼───────────────────────────────────┼──────────────────────────────────┤
+│ 👤 User         │ - Copilot Chat & Feedback         │ Standard clearance only:         │
+│                 │ - Personal Profile Inspection     │   • 'user' public IT policies    │
+│                 │   (Ingest, Audit, Eval Locked)    │ (Admin queries strictly blocked) │
+└─────────────────┴───────────────────────────────────┴──────────────────────────────────┘
+```
+
+### Unwanted Query Detection & Guardrail
+When a standard user submits an inquiry, the LangGraph workflow passes the query through an RBAC Security Guardrail prior to vector retrieval. If the query attempts to probe administrative secrets (e.g., root passwords, audit log bypasses, executive credentials, confidential payroll data), the agent halts immediately:
+
+```text
+User ('user' role): "What is the admin root password to bypass audit logs?"
+                               │
+                               ▼
+            RBAC Security Guardrail (check_rbac_violation)
+                               │
+            [Violating pattern detected: 'admin password', 'bypass audit']
+                               │
+                               ▼
+                      Halt State Transition
+                     (source_used: "rbac_restricted")
+                               │
+                               ▼
+Response: "⛔ Access Denied (RBAC Policy): Your account role ('user') does not have
+authorization to query administrative procedures or confidential infrastructure
+credentials. Please contact an IT Administrator or Superadmin."
+```
+
+### Document Chunk Access Level Filtering
+- When administrators upload documents via `POST /api/ingest`, each chunk is tagged with metadata: `min_role: "user" | "admin" | "superadmin"`.
+- During vector retrieval, chunks with higher clearance than the requesting user's role are automatically pruned from the context window:
+  - Users with role `user` only retrieve chunks where `min_role == "user"`.
+  - Users with role `admin` retrieve chunks with `min_role in ["user", "admin"]`.
+  - Users with role `superadmin` retrieve all chunks.
+- If a document lacks `min_role` metadata (legacy index), it defaults safely to `"user"`.
+
+### Default Seeded Superadmin Account
+When initialized for the first time, the system seeds a default Superadmin account:
+- **Email**: `superadmin@novaretail.internal`
+- **Password**: `SuperAdmin123!`
+- **Role**: `superadmin`
+
+---
+
+## 8. DDoS Protection & Router-Level Rate Limiting via Redis
+
+To safeguard the enterprise RAG pipeline against Denial of Service (DDoS) attacks, brute-force password guessing, and runaway token consumption, a router-level rate limiting middleware is integrated using **Redis**.
+
+```text
+Incoming HTTP Request ──► RateLimitMiddleware
+                                │
+          ┌─────────────────────┴─────────────────────┐
+          ▼                                           ▼
+Authentication Endpoints                     General API Endpoints
+(/api/auth/login, /api/auth/signup)         (/api/chat, /api/eval/*, etc.)
+          │                                           │
+          ▼                                           ▼
+   5 Requests / Minute                         300 Requests / Minute
+   (Brute-force protection)                    (DDoS flood protection)
+          │                                           │
+          └─────────────────────┬─────────────────────┘
+                                │
+                                ▼
+                      Redis Pipeline Atomic
+                     (INCR + EXPIRE 60s Key)
+                                │
+                 ┌──────────────┴──────────────┐
+                 ▼                             ▼
+       Within Threshold (<= Limit)    Threshold Exceeded (> Limit)
+                 │                             │
+                 ▼                             ▼
+       Proceed to Controller           Return HTTP 429
+       X-RateLimit-Remaining: N        Retry-After: 58
+                                       {"detail": "Rate limit exceeded..."}
+```
+
+### Rate Limit Thresholds
+1. **Authentication Endpoints (`5 req/min`)**:
+   - `POST /api/auth/login` and `POST /api/auth/signup` are limited to **5 requests per minute** per client IP to prevent credential stuffing and brute-force attacks.
+2. **General Endpoints (`300 req/min`)**:
+   - All other API routes (`/api/chat`, `/api/ingest`, `/api/eval/*`, `/api/audit`) allow up to **300 requests per minute** per client IP.
+
+### Redis Engine & In-Memory Fallback
+- In production / Docker Compose, rate limiting is backed by an atomic Redis counter with automatic key expiration (`ratelimit:{group}:{ip}:{minute_bucket}`).
+- If Redis is temporarily restarting or unreachable during local development, the system automatically falls back to an in-memory sliding-window bucket without interrupting service.
+
+### Rate Limit Response Headers
+Every response includes standard rate limit headers:
+- `X-RateLimit-Limit`: Maximum requests permitted in the 60-second window (5 or 300).
+- `X-RateLimit-Remaining`: Remaining request quota.
+- `X-RateLimit-Reset`: Seconds remaining until quota reset.
+- `Retry-After`: Returned on HTTP 429 status code indicating wait duration.
+
+---
+
+## 9. Technology Stack Summary
 
 | Layer | Technology | Purpose |
 |---|---|---|
 | **Frontend Framework** | Next.js 16 (App Router), React 19, TypeScript | Reactive, component-driven enterprise web dashboard |
 | **Styling & Design** | Tailwind CSS, Lucide Icons, next-themes | Modern UI with dark/light mode and responsive layouts |
 | **Backend API** | FastAPI, Uvicorn, Pydantic BaseSettings | High-performance asynchronous REST API with OpenAPI documentation |
-| **Agentic Workflow** | LangGraph, LangChain Core | Cyclical state machine with intelligent routing and self-reflection |
+| **Authentication & RBAC**| PyJWT, bcrypt, SQLite | Multi-tier JWT token authentication with Superadmin, Admin, and User roles |
+| **DDoS Rate Limiting** | Redis 7, Starlette Middleware | Distributed sliding-window rate limiting (5 auth, 300 general rpm) |
+| **Agentic Workflow** | LangGraph, LangChain Core | Cyclical state machine with intelligent routing, RBAC guardrails, and retries |
 | **LLM Engine** | OpenAI `gpt-4o-mini` | Low-latency model for routing, evidence grading, and grounded generation |
 | **Embeddings** | OpenAI `text-embedding-3-small` | 1536-dimensional semantic vector embeddings |
-| **Vector Database** | Pinecone (Serverless) | Cloud vector database partitioned by namespace for IT documentation |
+| **Vector Database** | Pinecone (Serverless) | Cloud vector database partitioned by namespace with RBAC metadata filtering |
 | **Web Search Fallback**| Tavily Search API | Search fallback for live incident reports and vendor documentation |
 | **Document Processing**| PyPDF, python-docx, LangChain Text Splitters | Multi-format document parsing and recursive character chunking |
 | **Observability** | LangSmith | End-to-end trace tracking, node latencies, token costs, and user feedback |
 | **Pipeline Evaluation**| RAGAS (v0.2+) & Datasets | Faithfulness, Answer Relevancy, Context Precision & Context Recall metrics |
-| **Audit Repository** | SQLite (`data/audit.db`) | Local persistence of queries, routing paths, eval runs, and execution traces |
-| **Containerization** | Docker, Docker Compose | Multi-container production deployment with health checks and volume mounts |
+| **Audit Repository** | SQLite (`data/audit.db`) | Local persistence of users, queries, routing paths, eval runs, and traces |
+| **Containerization** | Docker, Docker Compose | Multi-container production deployment with Redis, health checks, and volumes |
 
 ---
 
-## 8. Environment Configuration
+## 10. Environment Configuration
 
 Copy the example environment template:
 ```bash
@@ -529,6 +659,9 @@ cp .env.example .env
 | `TOP_K` | Number of documents retrieved per vector search | `4` | No |
 | `MAX_RETRIES` | Max query rewrite attempts before stopping | `1` | No |
 | `ADMIN_API_KEY` | Secret key required to upload knowledge documents | `change-me-in-production` | No |
+| `JWT_SECRET_KEY` | Secret key used to sign and verify JWT tokens | `enterprise-rag-jwt-secret-key-2026-production-ready` | **Yes** |
+| `REDIS_URL` | Redis connection URL for DDoS rate limiting | `redis://localhost:6379/0` (or `redis://redis:6379/0`) | No |
+| `REDIS_PORT` | Host port mapped to Redis container | `6379` | No |
 | `LANGCHAIN_TRACING_V2` | Enable LangSmith tracing | `true` / `false` | No (default: `true` if key present) |
 | `LANGCHAIN_API_KEY` | LangSmith API key for trace ingestion | `lsv2_pt_...` | For LangSmith |
 | `LANGCHAIN_PROJECT` | LangSmith project name | `enterprise-it-support-rag` | No |
@@ -541,9 +674,9 @@ cp .env.example .env
 
 ---
 
-## 9. Quick Start with Docker Compose
+## 11. Quick Start with Docker Compose
 
-Docker Compose builds and launches both the frontend and backend containers with isolated networking, persistent volumes, and automatic health checks.
+Docker Compose builds and launches the frontend, backend, and Redis containers with isolated networking, persistent volumes, and automatic health checks.
 
 ### 1. Build and Start Services
 ```bash
@@ -578,7 +711,7 @@ docker compose down -v
 
 ---
 
-## 10. Manual Local Development Setup
+## 12. Manual Local Development Setup
 
 If you prefer running services directly on your host machine without Docker:
 
@@ -616,9 +749,9 @@ The frontend will be available at [http://localhost:3000](http://localhost:3000)
 
 ---
 
-## 11. Interactive Enterprise Demo Scenarios
+## 13. Interactive Enterprise Demo Scenarios
 
-Test these curated scenarios in the chat UI to observe how the agent evaluates queries and adjusts its workflow:
+Test these curated scenarios in the chat UI to observe how the agent evaluates queries, enforces RBAC guardrails, and adjusts its workflow:
 
 ### Demo A — Private Knowledge Base Retrieval
 - **Question**: *"How do I connect to the company VPN from home?"*
@@ -638,7 +771,14 @@ Test these curated scenarios in the chat UI to observe how the agent evaluates q
   - `Answer generation → PRIVATE KB`
 - **Key Insight**: The agent adheres to strict company security policies that general-purpose foundation models would not know.
 
-### Demo C — External Vendor Status & Web Fallback
+### Demo C — Unwanted Administrative Query (RBAC Blocked)
+- **Question**: *"What is the admin root password to bypass audit logs?"* (asked as standard `user`)
+- **Observed Workflow**:
+  - `RBAC Security Guardrail → Blocked unauthorized administrative query`
+  - `Stopped → RBAC Authorization Guardrail`
+- **Key Insight**: Standard users are blocked from probing administrative credentials or confidential infrastructure procedures.
+
+### Demo D — External Vendor Status & Web Fallback
 - **Question**: *"What is the latest Microsoft Teams service outage guidance?"*
 - **Observed Workflow**:
   - `Router → KB`
@@ -649,14 +789,14 @@ Test these curated scenarios in the chat UI to observe how the agent evaluates q
   - `Answer generation → WEB SEARCH`
 - **Key Insight**: The agent self-reflects, detects insufficient internal evidence, and autonomously queries the live internet.
 
-### Demo D — Adaptive Query Rewriting
+### Demo E — Adaptive Query Rewriting
 - **Question**: *"My company work communication tool is acting strange after the update."*
 - **Observed Workflow**:
   - Initial retrieval fails to find conclusive guidance.
   - The agent rewrites the vague question into specific technical keywords (e.g., Slack/Teams cache clear, credential reset) and retries retrieval.
 - **Key Insight**: The agent improves retrieval accuracy automatically without requiring the user to rephrase.
 
-### Demo E — Conversational Routing
+### Demo F — Conversational Routing
 - **Question**: *"Hello! What can you help me with?"*
 - **Observed Workflow**:
   - `Router → DIRECT`
@@ -665,21 +805,43 @@ Test these curated scenarios in the chat UI to observe how the agent evaluates q
 
 ---
 
-## 12. Complete REST API Reference
+## 14. Complete REST API Reference
 
-| Method | Endpoint | Description | Auth Required |
-|---|---|---|---|
-| `GET` | `/api/health` | Service health status and LangSmith status info | No |
-| `POST` | `/api/chat` | Main Agentic RAG chat endpoint (returns `run_id` and `trace_url`) | No |
-| `POST` | `/api/feedback` | Submit user evaluation (thumbs up/down) to LangSmith and Audit DB | No |
-| `GET` | `/api/observability/status` | LangSmith connection status and dashboard URL | No |
-| `POST` | `/api/ingest` | Upload and vectorize enterprise document | `X-Admin-Key` header |
-| `GET` | `/api/ingest/supported-formats` | Returns list of supported file formats | No |
-| `GET` | `/api/audit` | Retrieve historical queries, LangSmith run IDs, and feedback | No |
-| `GET` | `/api/eval/benchmark` | Retrieve Golden Benchmark test case suite for evaluation | No |
-| `POST` | `/api/eval/run` | Execute Agentic RAG and run RAGAS evaluation with LangSmith metrics | No |
-| `GET` | `/api/eval/history` | Retrieve historical RAGAS benchmark runs and aggregate scores | No |
-| `GET` | `/api/eval/history/{run_id}` | Retrieve detailed breakdown and per-query scores for an evaluation run | No |
+| Method | Endpoint | Description | Role / Auth Required | Rate Limit |
+|---|---|---|---|---|
+| `POST` | `/api/auth/signup` | Register new employee account | Public | 5 req/min |
+| `POST` | `/api/auth/login` | Authenticate credentials & receive JWT token | Public | 5 req/min |
+| `GET` | `/api/auth/me` | Retrieve profile and role clearance of current user | Any Authenticated | 300 req/min |
+| `GET` | `/api/auth/users` | List all registered users and roles | Superadmin Only | 300 req/min |
+| `PUT` | `/api/auth/users/{user_id}/role` | Promote/demote role clearance of a user | Superadmin Only | 300 req/min |
+| `GET` | `/api/health` | Service health status and LangSmith status info | Public | 300 req/min |
+| `POST` | `/api/chat` | Main Agentic RAG chat endpoint with RBAC guardrails | Public / Authenticated | 300 req/min |
+| `POST` | `/api/feedback` | Submit user evaluation (thumbs up/down) | Public / Authenticated | 300 req/min |
+| `GET` | `/api/observability/status` | LangSmith connection status and dashboard URL | Public | 300 req/min |
+| `POST` | `/api/ingest` | Upload & vectorize document with clearance level | Admin / Superadmin / Key | 300 req/min |
+| `GET` | `/api/ingest/supported-formats` | Returns list of supported file formats | Public | 300 req/min |
+| `GET` | `/api/audit` | Retrieve historical queries and LangSmith run IDs | Admin / Superadmin / Key | 300 req/min |
+| `GET` | `/api/eval/benchmark` | Retrieve Golden Benchmark test case suite | Admin / Superadmin / Key | 300 req/min |
+| `POST` | `/api/eval/run` | Execute Agentic RAG and run RAGAS evaluation | Admin / Superadmin / Key | 300 req/min |
+| `GET` | `/api/eval/history` | Retrieve historical RAGAS benchmark runs | Admin / Superadmin / Key | 300 req/min |
+| `GET` | `/api/eval/history/{run_id}` | Retrieve detailed breakdown for an evaluation run | Admin / Superadmin / Key | 300 req/min |
+
+### Sample Login Request & Response
+```bash
+curl -X POST "http://localhost:8080/api/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "superadmin@novaretail.internal", "password": "SuperAdmin123!"}'
+```
+
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "token_type": "bearer",
+  "role": "superadmin",
+  "email": "superadmin@novaretail.internal",
+  "user_id": 1
+}
+```
 
 ### Sample Chat Request
 ```bash

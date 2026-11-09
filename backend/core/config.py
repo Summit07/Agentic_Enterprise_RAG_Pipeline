@@ -21,6 +21,16 @@ class Settings(BaseSettings):
     upload_dir: str = str(BASE_DIR / "uploads")
     sample_kb_dir: str = str(BASE_DIR / "data" / "sample_kb")
 
+    # JWT Authentication & RBAC
+    jwt_secret_key: str = "enterprise-rag-jwt-secret-key-2026-production-ready"
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 1440  # 24 hours
+
+    # Redis Connection & DDoS Rate Limiting
+    redis_url: str = "redis://localhost:6379/0"
+    rate_limit_auth_rpm: int = 5       # 5 req/min for signup & login
+    rate_limit_default_rpm: int = 300  # 300 req/min for other routes
+
     # LangSmith Observability & Tracing
     langchain_tracing_v2: bool = False
     langchain_api_key: str = ""
