@@ -5,6 +5,7 @@ import { Navbar } from "@/components/Navbar";
 import { ChatSection } from "@/components/ChatSection";
 import { IngestSection } from "@/components/IngestSection";
 import { AuditSection } from "@/components/AuditSection";
+import { EvalSection } from "@/components/EvalSection";
 import {
   Compass,
   Database,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 
 export default function Home() {
-  const [activeTab, setActiveTab] = useState<"chat" | "ingest" | "audit">("chat");
+  const [activeTab, setActiveTab] = useState<"chat" | "ingest" | "audit" | "eval">("chat");
 
   const workflowSteps = [
     { num: 1, title: "Router", desc: "KB vs Direct", icon: Compass, color: "text-indigo-500" },
@@ -73,6 +74,7 @@ export default function Home() {
           <IngestSection onGoToChat={() => setActiveTab("chat")} />
         )}
         {activeTab === "audit" && <AuditSection />}
+        {activeTab === "eval" && <EvalSection />}
       </main>
 
       {/* Footer */}

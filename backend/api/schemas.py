@@ -254,3 +254,72 @@ class ErrorResponse(BaseModel):
         json_schema_extra={"example": "Invalid admin API key"},
     )
 
+
+# ---------------------------------------------------------------------------
+# RAGAS Evaluation Schemas
+# ---------------------------------------------------------------------------
+class RagasMetricScores(BaseModel):
+    faithfulness: float = Field(..., description="Groundedness in retrieved context (0.0 to 1.0)")
+    answer_relevancy: float = Field(..., description="Answer relevance to user question (0.0 to 1.0)")
+    context_precision: float = Field(..., description="Retrieval ranking precision (0.0 to 1.0)")
+    context_recall: float = Field(..., description="Ground truth context coverage (0.0 to 1.0)")
+    overall_score: float = Field(..., description="Composite harmonic score across metrics")
+
+
+class BenchmarkTestCase(BaseModel):
+    id: str
+    category: str
+    question: str
+    ground_truth: str
+    expected_source: str
+
+
+class EvalSampleResult(BaseModel):
+    id: int
+    question: str
+    answer: str
+    ground_truth: str
+    source_used: str
+    faithfulness: float
+    answer_relevancy: float
+    context_precision: float
+    context_recall: float
+    langsmith_run_id: Optional[str] = None
+    trace_url: Optional[str] = None
+
+
+class EvalRunResponse(BaseModel):
+    eval_run_id: int
+    experiment_name: str
+    created_at: str
+    num_samples: int
+    scores: RagasMetricScores
+    total_tokens: int
+    total_cost: float
+    results: List[EvalSampleResult]
+
+
+class EvalHistoryItem(BaseModel):
+    id: int
+    created_at: str
+    experiment_name: str
+    num_samples: int
+    faithfulness: float
+    answer_relevancy: float
+    context_precision: float
+    context_recall: float
+    overall_score: float
+    total_tokens: int
+    total_cost: float
+
+
+class EvalHistoryResponse(BaseModel):
+    total: int
+    runs: List[EvalHistoryItem]
+
+
+class TriggerEvalRequest(BaseModel):
+    test_case_ids: Optional[List[str]] = Field(default=None, description="Optional subset of test case IDs to evaluate")
+    experiment_name: Optional[str] = Field(default=None, description="Optional custom experiment name")
+
+

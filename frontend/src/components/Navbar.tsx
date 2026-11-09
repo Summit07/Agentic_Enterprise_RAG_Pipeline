@@ -2,11 +2,11 @@
 
 import { ThemeToggle } from "./ThemeToggle";
 import { HealthBadge } from "./HealthBadge";
-import { Bot, MessageSquare, FileUp, ShieldCheck, ExternalLink, Sparkles, Activity } from "lucide-react";
+import { Bot, MessageSquare, FileUp, ShieldCheck, ExternalLink, Sparkles, Activity, Award } from "lucide-react";
 
 interface NavbarProps {
-  activeTab: "chat" | "ingest" | "audit";
-  setActiveTab: (tab: "chat" | "ingest" | "audit") => void;
+  activeTab: "chat" | "ingest" | "audit" | "eval";
+  setActiveTab: (tab: "chat" | "ingest" | "audit" | "eval") => void;
 }
 
 export function Navbar({ activeTab, setActiveTab }: NavbarProps) {
@@ -76,6 +76,18 @@ export function Navbar({ activeTab, setActiveTab }: NavbarProps) {
               <ShieldCheck className="w-4 h-4" />
               <span>Audit Logs</span>
             </button>
+
+            <button
+              onClick={() => setActiveTab("eval")}
+              className={`flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all duration-200 ${
+                activeTab === "eval"
+                  ? "bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-300 shadow-sm"
+                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-slate-800/40"
+              }`}
+            >
+              <Award className="w-4 h-4" />
+              <span>RAGAS Eval</span>
+            </button>
           </nav>
 
           {/* Right actions: Swagger Link, Health, ThemeToggle */}
@@ -142,6 +154,17 @@ export function Navbar({ activeTab, setActiveTab }: NavbarProps) {
           >
             <ShieldCheck className="w-4 h-4" />
             <span>Audit</span>
+          </button>
+          <button
+            onClick={() => setActiveTab("eval")}
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg ${
+              activeTab === "eval"
+                ? "bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 font-semibold"
+                : "text-slate-600 dark:text-slate-400"
+            }`}
+          >
+            <Award className="w-4 h-4" />
+            <span>Eval</span>
           </button>
           <a
             href={swaggerUrl}

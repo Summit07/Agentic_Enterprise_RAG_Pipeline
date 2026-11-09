@@ -84,3 +84,71 @@ export interface ChatMessage {
   userFeedback?: "helpful" | "unhelpful";
   isError?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// RAGAS Evaluation Types
+// ---------------------------------------------------------------------------
+export interface RagasMetricScores {
+  faithfulness: number;
+  answer_relevancy: number;
+  context_precision: number;
+  context_recall: number;
+  overall_score: number;
+}
+
+export interface BenchmarkTestCase {
+  id: string;
+  category: string;
+  question: string;
+  ground_truth: string;
+  expected_source: string;
+}
+
+export interface EvalSampleResult {
+  id: number;
+  question: string;
+  answer: string;
+  ground_truth: string;
+  source_used: string;
+  faithfulness: number;
+  answer_relevancy: number;
+  context_precision: number;
+  context_recall: number;
+  langsmith_run_id?: string;
+  trace_url?: string;
+}
+
+export interface EvalRunResponse {
+  eval_run_id: number;
+  experiment_name: string;
+  created_at: string;
+  num_samples: number;
+  scores: RagasMetricScores;
+  total_tokens: number;
+  total_cost: number;
+  results: EvalSampleResult[];
+}
+
+export interface EvalHistoryItem {
+  id: number;
+  created_at: string;
+  experiment_name: string;
+  num_samples: number;
+  faithfulness: number;
+  answer_relevancy: number;
+  context_precision: number;
+  context_recall: number;
+  overall_score: number;
+  total_tokens: number;
+  total_cost: number;
+}
+
+export interface EvalHistoryResponse {
+  total: number;
+  runs: EvalHistoryItem[];
+}
+
+export interface TriggerEvalRequest {
+  test_case_ids?: string[];
+  experiment_name?: string;
+}

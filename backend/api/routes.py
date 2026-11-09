@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, UploadFile, File, HTTPException, Header, Query
 
 try:
@@ -14,6 +15,12 @@ try:
         record_feedback,
         get_observability_status,
     )
+    from backend.services.evaluation import (
+        get_benchmark_dataset,
+        run_benchmark_evaluation,
+        get_evaluation_history,
+        get_evaluation_run_details,
+    )
     from backend.api.schemas import (
         ChatRequest,
         ChatResponse,
@@ -27,6 +34,11 @@ try:
         FeedbackRequest,
         FeedbackResponse,
         ObservabilityStatusResponse,
+        BenchmarkTestCase,
+        EvalRunResponse,
+        EvalHistoryResponse,
+        EvalHistoryItem,
+        TriggerEvalRequest,
     )
 except ImportError:
     from core.config import get_settings
@@ -39,6 +51,12 @@ except ImportError:
         get_project_url,
         record_feedback,
         get_observability_status,
+    )
+    from services.evaluation import (
+        get_benchmark_dataset,
+        run_benchmark_evaluation,
+        get_evaluation_history,
+        get_evaluation_run_details,
     )
     from api.schemas import (
         ChatRequest,
@@ -53,6 +71,11 @@ except ImportError:
         FeedbackRequest,
         FeedbackResponse,
         ObservabilityStatusResponse,
+        BenchmarkTestCase,
+        EvalRunResponse,
+        EvalHistoryResponse,
+        EvalHistoryItem,
+        TriggerEvalRequest,
     )
 
 logger = logging.getLogger(__name__)
@@ -287,4 +310,82 @@ def submit_feedback(payload: FeedbackRequest):
 )
 def observability_status():
     return get_observability_status()
+
+
+# ---------------------------------------------------------------------------
+# RAGAS Automated Evaluation Endpoints
+# ---------------------------------------------------------------------------
+@router.get(
+    "/eval/benchmark",
+    response_model=List[BenchmarkTestCase],
+    summary="List Golden Benchmark Test Cases",
+    description="Retrieve curated golden benchmark questions, ground truths, and categories for RAGAS evaluation.",
+    tags=["RAGAS Evaluation"],
+)
+def eval_benchmark_cases():
+    return get_benchmark_dataset()
+
+
+@router.post(
+    "/eval/run",
+    response_model=EvalRunResponse,
+    summary="Run RAGAS Evaluation Benchmark",
+    description=(
+        "Execute the Agentic RAG pipeline across the Golden Benchmark suite, compute RAGAS metrics "
+        "(Faithfulness, Answer Relevancy, Context Precision, Context Recall), and stream evaluator traces and feedback to LangSmith."
+    ),
+    responses={
+        500: {"model": ErrorResponse, "description": "Evaluation execution failure"},
+    },
+    tags=["RAGAS Evaluation"],
+)
+def run_evaluation(payload: Optional[TriggerEvalRequest] = None):
+    try:
+        test_case_ids = payload.test_case_ids if payload else None
+        experiment_name = payload.experiment_name if payload else None
+        result = run_benchmark_evaluation(
+            selected_ids=test_case_ids,
+            experiment_name=experiment_name,
+        )
+        return result
+    except Exception as exc:
+        logger.exception("Failed to run RAGAS benchmark evaluation")
+        raise HTTPException(status_code=500, detail=f"RAGAS evaluation failed: {str(exc)}") from exc
+
+
+@router.get(
+    "/eval/history",
+    response_model=EvalHistoryResponse,
+    summary="Get RAGAS Evaluation History",
+    description="Retrieve historical RAGAS benchmark runs, aggregate scores, token counts, and costs.",
+    tags=["RAGAS Evaluation"],
+)
+def eval_history(
+    limit: int = Query(default=20, ge=1, le=100, description="Maximum number of historical runs to retrieve"),
+):
+    try:
+        history = get_evaluation_history(limit=limit)
+        items = [EvalHistoryItem(**h) for h in history]
+        return EvalHistoryResponse(total=len(items), runs=items)
+    except Exception as exc:
+        logger.exception("Failed to retrieve evaluation history")
+        raise HTTPException(status_code=500, detail=f"Failed to fetch evaluation history: {str(exc)}") from exc
+
+
+@router.get(
+    "/eval/history/{run_id}",
+    response_model=EvalRunResponse,
+    summary="Get Evaluation Run Details",
+    description="Retrieve detailed breakdown and individual question scores for a specific RAGAS evaluation run.",
+    responses={
+        404: {"model": ErrorResponse, "description": "Evaluation run not found"},
+    },
+    tags=["RAGAS Evaluation"],
+)
+def eval_run_details(run_id: int):
+    details = get_evaluation_run_details(run_id)
+    if not details:
+        raise HTTPException(status_code=404, detail=f"Evaluation run #{run_id} not found")
+    return details
+
 

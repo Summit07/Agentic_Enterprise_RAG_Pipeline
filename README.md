@@ -1,100 +1,289 @@
 # Agentic Enterprise RAG Pipeline
 
-An end-to-end **Forward Deployed Engineer (FDE) project** that elevates a notebook-style Agentic RAG workflow into a production-grade, highly observable enterprise product using **FastAPI, LangGraph, Pinecone, OpenAI, Tavily, Next.js 16, TypeScript, Tailwind CSS, LangSmith, and Docker Compose**.
+An end-to-end **Forward Deployed Engineer (FDE) project** that elevates a notebook-style Agentic RAG workflow into a production-grade, highly observable enterprise product using **FastAPI, LangGraph, Pinecone, OpenAI, Tavily, Next.js 16, TypeScript, Tailwind CSS, LangSmith, RAGAS, and Docker Compose**.
+
+---
+
+## Table of Contents
+1. [Business Problem & Objective](#1-business-problem--objective)
+2. [End-to-End System Architecture](#2-end-to-end-system-architecture)
+3. [System Structural Flow & Execution Lifecycles](#3-system-structural-flow--execution-lifecycles)
+   - [Flow A: Employee Query Lifecycle (Agentic RAG)](#flow-a-employee-query-lifecycle-agentic-rag)
+   - [Flow B: Enterprise Knowledge Ingestion Lifecycle](#flow-b-enterprise-knowledge-ingestion-lifecycle)
+   - [Flow C: Continuous RAGAS Evaluation Lifecycle](#flow-c-continuous-ragas-evaluation-lifecycle)
+4. [Backend Architecture & Implementation Deep Dive](#4-backend-architecture--implementation-deep-dive)
+   - [Directory Structure](#backend-directory-structure)
+   - [LangGraph Agentic State Machine](#langgraph-agentic-state-machine)
+   - [Vector Store & Semantic Search](#vector-store--semantic-search)
+   - [Audit Trail & SQLite Persistence](#audit-trail--sqlite-persistence)
+5. [Frontend Architecture & UI Modules](#5-frontend-architecture--ui-modules)
+   - [Directory Structure](#frontend-directory-structure)
+   - [Four Core Dashboard Views](#four-core-dashboard-views)
+   - [Reverse Proxy & API Integration](#reverse-proxy--api-integration)
+6. [Continuous RAGAS Pipeline Evaluation & LangSmith Observability](#6-continuous-ragas-pipeline-evaluation--langsmith-observability)
+   - [Core RAGAS Metrics Explained](#core-ragas-metrics-explained)
+   - [Dual LangSmith + RAGAS Synergy](#dual-langsmith--ragas-synergy)
+   - [Curated Golden Benchmark Suite](#curated-golden-benchmark-suite)
+   - [Evaluation Execution Methods (UI, CLI, API)](#evaluation-execution-methods)
+7. [Technology Stack Summary](#7-technology-stack-summary)
+8. [Environment Configuration](#8-environment-configuration)
+9. [Quick Start with Docker Compose](#9-quick-start-with-docker-compose)
+10. [Manual Local Development Setup](#10-manual-local-development-setup)
+11. [Interactive Enterprise Demo Scenarios](#11-interactive-enterprise-demo-scenarios)
+12. [Complete REST API Reference](#12-complete-rest-api-reference)
 
 ---
 
 ## 1. Business Problem & Objective
 
-### Customer
-The 3,000-employee retail enterprise.
+### Customer Profile
+A 3,000-employee enterprise retail company (**NovaRetail**) with distributed corporate headquarters, remote workers, regional distribution centers, and retail stores.
 
 ### Problem Statement
-The internal IT team maintains a multitude of critical documents: VPN configurations, password complexity rules, MFA enrollment policies, software installation guidelines, hardware troubleshooting steps, and service-desk runbooks.
+The internal IT operations team maintains dozens of critical runbooks and policy documents: VPN setup guides, password complexity requirements, multi-factor authentication (MFA) policies, software request procedures, hardware troubleshooting runbooks, and service-desk workflows.
 
-Employees still generate hundreds of repetitive, costly support tickets every week because:
+Despite having these documents, employees submit hundreds of repetitive, high-friction support tickets weekly due to:
 - **Navigation Friction**: Staff cannot easily find the right internal runbook or policy document.
-- **Search Inaccuracy**: Traditional keyword search returns noisy, irrelevant results.
-- **Hallucination Risk**: Standard generative chatbots risk hallucinating inaccurate or dangerous technical instructions.
-- **Knowledge Gaps**: Company internal documents can be incomplete or outdated.
-- **Live Incidents**: Certain issues require real-time vendor cloud status or outage bulletins from the public internet.
+- **Search Inaccuracy**: Keyword-based search engines return fragmented or irrelevant policy snippets.
+- **Hallucination Risk**: Off-the-shelf generative AI chatbots risk inventing non-existent commands or dangerous IT procedures.
+- **Knowledge Gaps**: Internal documentation is occasionally incomplete or lagging behind system updates.
+- **Live Incidents & Cloud Outages**: Urgent issues often involve third-party SaaS cloud outages (e.g., Microsoft 365, Slack) that cannot be found in internal documentation.
 
 ### Business Goals
-Deliver an enterprise-grade IT Support Copilot that:
-1. **Prioritizes Private Knowledge**: Searches trusted internal documentation first.
-2. **Performs Self-Reflective Evidence Grading**: Rigorously evaluates whether retrieved chunks actually answer the query before generating a response.
-3. **Falls Back to Web Search Intelligently**: Leverages external search only when private documentation is inadequate.
-4. **Applies Adaptive Query Rewriting**: Expands vague or poorly phrased prompts with technical keywords and retries retrieval.
-5. **Generates Grounded Answers**: Supplies citations and source provenance for every answer.
-6. **Maintains Full Observability & Audit Trail**: Records router decisions, grading verdicts, and execution traces in SQLite and streams telemetry to LangSmith.
-7. **Supports Self-Service Knowledge Ingestion**: Authorizes IT staff to upload `.pdf`, `.docx`, `.txt`, and `.md` policies directly through the UI.
+Deliver a resilient, autonomous IT Support Copilot that:
+1. **Prioritizes Private Knowledge**: Always searches trusted internal documentation first.
+2. **Performs Self-Reflective Evidence Grading**: Rigorously validates whether retrieved context contains sufficient evidence to answer authoritatively before responding.
+3. **Falls Back to Web Search Intelligently**: Autonomous fallback to real-time web search (via Tavily) only when internal knowledge is weak or missing.
+4. **Applies Adaptive Query Rewriting**: Automatically expands ambiguous questions with technical keywords and retries retrieval.
+5. **Generates Grounded Answers**: Delivers verified answers accompanied by document provenance and citations.
+6. **Maintains Full Observability & Audit Trail**: Persists all state decisions in SQLite and streams real-time execution traces, token costs, and latencies to LangSmith.
+7. **Automates Quantitative Pipeline Evaluation**: Computes objective numeric quality metrics (**Faithfulness**, **Answer Relevancy**, **Context Precision**, and **Context Recall**) via **RAGAS**, correlating every numeric score back to LangSmith traces.
+8. **Enables Self-Service Knowledge Ingestion**: Authorizes IT administrators to upload and index `.pdf`, `.docx`, `.txt`, and `.md` files directly from the web interface.
 
 ---
 
-## 2. High-Level Architecture
+## 2. End-to-End System Architecture
 
 ```text
-                               ┌────────────────────────────────┐
-                               │   Employee / IT Staff (User)   │
-                               └───────────────┬────────────────┘
-                                               │
-                                               ▼
-                               ┌────────────────────────────────┐
-                               │       Next.js 16 Web UI        │
-                               │   (React 19, Tailwind CSS, TS) │
-                               │           Port: 3000           │
-                               └───────────────┬────────────────┘
-                                               │
-                                               │ Reverse Proxy (/api/*)
-                                               ▼
-                               ┌────────────────────────────────┐
-                               │        FastAPI Backend         │
-                               │     (Uvicorn, Python 3.11)     │
-                               │           Port: 8080           │
-                               └───────────────┬────────────────┘
-                                               │
-                                               ▼
-                               ┌────────────────────────────────┐
-                               │       LangGraph Workflow       │
-                               │    (Stateful Agentic Graph)    │
-                               └───────────────┬────────────────┘
-                                               │
-                     ┌─────────────────────────┴─────────────────────────┐
-                     │                                                   │
-                     ▼                                                   ▼
-         ┌───────────────────────┐                           ┌───────────────────────┐
-         │  Pinecone Vector DB   │                           │   Tavily Search API   │
-         │ (Private IT Runbooks) │                           │ (External / Live Web) │
-         └───────────┬───────────┘                           └───────────┬───────────┘
-                     │                                                   │
-                     └─────────────────────────┬─────────────────────────┘
-                                               │
-                                               ▼
-                               ┌────────────────────────────────┐
-                               │      OpenAI (gpt-4o-mini)      │
-                               │   Grounded Answer Generation   │
-                               └───────────────┬────────────────┘
-                                               │
-                     ┌─────────────────────────┴─────────────────────────┐
-                     │                                                   │
-                     ▼                                                   ▼
-         ┌───────────────────────┐                           ┌───────────────────────┐
-         │     SQLite Audit DB   │                           │  LangSmith Telemetry  │
-         │    (data/audit.db)    │                           │ (Full Trace & Tokens) │
-         └───────────────────────┘                           └───────────────────────┘
+                                 ┌───────────────────────────────────┐
+                                 │    Employee / IT Administrator    │
+                                 └─────────────────┬─────────────────┘
+                                                   │
+                                                   ▼
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                       Next.js 16 Web Dashboard                                   │
+│                                 (React 19, TypeScript, Tailwind CSS)                             │
+│                                              Port: 3000                                          │
+│                                                                                                  │
+│   ┌────────────────────┬────────────────────┬────────────────────┬───────────────────────────┐   │
+│   │    Copilot Chat    │ Knowledge Ingest   │     Audit Logs     │    RAGAS Evaluation       │   │
+│   │  - Streamed Trace  │  - Admin Upload    │  - Full History    │  - Metric Gauges          │   │
+│   │  - Citations       │  - Format Parsing  │  - Source Filters  │  - Golden Benchmark Run   │   │
+│   │  - Feedback 👍/👎  │  - Chunk Preview   │  - Trace Deep-link │  - Ground Truth Compare   │   │
+│   └────────────────────┴────────────────────┴────────────────────┴───────────────────────────┘   │
+└──────────────────────────────────────────────────┬───────────────────────────────────────────────┘
+                                                   │
+                                                   │ Reverse Proxy (/api/*)
+                                                   ▼
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                         FastAPI Backend                                          │
+│                                     (Uvicorn, Python 3.12)                                       │
+│                                              Port: 8080                                          │
+│                                                                                                  │
+│   ┌───────────────────┬───────────────────┬───────────────────┬──────────────────────────────┐   │
+│   │   Chat Endpoints  │  Ingest Service   │  Audit & Feedback │    RAGAS Evaluation Engine   │   │
+│   │   POST /api/chat  │  POST /api/ingest │  GET /api/audit   │  GET  /api/eval/benchmark    │   │
+│   │                   │  GET /api/ingest/ │  POST /api/feedb. │  POST /api/eval/run          │   │
+│   │                   │      supported-.. │  GET /api/health  │  GET  /api/eval/history      │   │
+│   └─────────┬─────────┴─────────┬─────────┴─────────┬─────────┴──────────────┬───────────────┘   │
+└─────────────┼───────────────────┼───────────────────┼────────────────────────┼───────────────────┘
+              │                   │                   │                        │
+              ▼                   ▼                   │                        ▼
+┌───────────────────────────┐ ┌───────────────┐       │          ┌───────────────────────────┐
+│     LangGraph Workflow    │ │  Ingestion &  │       │          │   RAGAS Evaluator Judges  │
+│  Stateful Agentic Graph   │ │  Text Chunker │       │          │   (Faithfulness, Relev.,  │
+│  - Router & Evaluator     │ │ (Recursive,   │       │          │    Precision, Recall)     │
+│  - Adaptive Rewriter      │ │  900/120)     │       │          └─────────────┬─────────────┘
+└─────────────┬─────────────┘ └───────┬───────┘       │                        │
+              │                       │               │                        │
+     ┌────────┴────────┬──────────────┘               │                        │
+     ▼                 ▼                              │                        │
+┌──────────────┐ ┌──────────────┐                     │                        │
+│ Pinecone DB  │ │  Tavily API  │                     │                        │
+│ (Private KB) │ │  (Web Search)│                     │                        │
+└──────┬───────┘ └──────┬───────┘                     │                        │
+       │                │                             │                        │
+       └────────┬───────┘                             │                        │
+                ▼                                     │                        │
+┌──────────────────────────────┐                      │                        │
+│     OpenAI (gpt-4o-mini)     │                      │                        │
+│  - Route Decision            │                      │                        │
+│  - Evidence Grader           │                      │                        │
+│  - Grounded Answer Synthesis │                      │                        │
+└───────────────┬──────────────┘                      │                        │
+                │                                     │                        │
+     ┌──────────┴─────────────────────────────────────┼────────────────────────┘
+     ▼                                                ▼
+┌─────────────────────────────────┐      ┌─────────────────────────────────┐
+│     SQLite Audit & Eval DB      │      │       LangSmith Platform        │
+│        (data/audit.db)          │      │   - Execution Traces & Spans    │
+│  - query_audit                  │      │   - Token Usages & Latencies    │
+│  - ragas_eval_runs              │      │   - User Feedback (👍 / 👎)     │
+│  - ragas_eval_results           │      │   - RAGAS Evaluator Traces &    │
+│                                 │      │     Numeric Metric Feedback Keys│
+└─────────────────────────────────┘      └─────────────────────────────────┘
 ```
 
 ---
 
-## 3. Backend Architecture & Deep Dive
+## 3. System Structural Flow & Execution Lifecycles
 
-The backend is built with **FastAPI** and **LangGraph**, providing high-concurrency asynchronous endpoints, structured logging, SQLite persistence, and LangSmith telemetry.
+### Flow A: Employee Query Lifecycle (Agentic RAG)
+Unlike standard linear RAG pipelines (*Question $\rightarrow$ Retrieve $\rightarrow$ Generate*), this copilot implements an **evaluative state graph** that dynamically routes, verifies, and rewrites queries based on evidence sufficiency:
+
+```text
+                                  User IT Question
+                                         │
+                                         ▼
+                                 [1] Route Question
+                                 /                \
+                      (Chitchat / Greeting)       (Technical / IT Query)
+                               │                          │
+                               ▼                          ▼
+                      Direct LLM Answer          [2] Retrieve from Pinecone
+                                                 (Top-4 semantic chunks)
+                                                          │
+                                                          ▼
+                                               [3] Grade Private Evidence
+                                               /                        \
+                                        (GOOD: Sufficient)       (WEAK: Inadequate)
+                                               │                          │
+                                               ▼                          ▼
+                                      Generate Answer from        [4] Tavily Web Search
+                                      Private Documentation       (Live public vendor docs)
+                                                                          │
+                                                                          ▼
+                                                                 [5] Grade Web Evidence
+                                                                 /                    \
+                                                          (GOOD: Relevant)     (WEAK: Insufficient)
+                                                                 │                      │
+                                                                 ▼                      ▼
+                                                        Generate Answer from    [6] Rewrite Query
+                                                        External Web Sources    (Inject technical terms)
+                                                                                        │
+                                                                               Retry Vector Retrieval
+                                                                                        │
+                                                                               Max Retries Exceeded?
+                                                                               /                   \
+                                                                            (No)                   (Yes)
+                                                                             │                       │
+                                                                        Loop to [2]         Graceful Stop:
+                                                                                            Refer to Help Desk
+```
+
+#### Step-by-Step Flow Description:
+1. **Routing**: `ChatOpenAI` with Pydantic structured output (`RouteDecision`) determines whether the message is casual conversation (`direct`) or an enterprise IT inquiry (`kb`).
+2. **Vector Retrieval**: Embeds the query using `text-embedding-3-small` (1536 dim) and queries the Pinecone vector index within the `company-it-kb` namespace.
+3. **Evidence Grading**: The self-reflective evaluator LLM grades retrieved private chunks as `good` (sufficient to answer authoritatively) or `weak` (insufficient coverage).
+4. **Web Fallback**: If private evidence is weak, the agent queries the Tavily AI Search API for current vendor documentation, known issues, or outage advisories.
+5. **Web Grading**: The agent inspects the external search snippets to ensure relevance and reliability before answering.
+6. **Query Rewriting**: If both internal and external evidence fail grading, the query is rewritten with technical synonyms and retry counter increments.
+7. **Synthesis & Provenance**: Answers generated from private documentation feature file-based citations. Web-based answers explicitly indicate external provenance.
+8. **Observability & Feedback**: Every execution step is logged to SQLite and streamed to LangSmith with a unique `run_id`. Users can submit feedback directly from the UI.
+
+---
+
+### Flow B: Enterprise Knowledge Ingestion Lifecycle
+
+```text
+IT Admin Uploads File (.pdf, .docx, .txt, .md) + X-Admin-Key
+                             │
+                             ▼
+                   FastAPI Ingestion Endpoint
+                      (POST /api/ingest)
+                             │
+                             ▼
+                   Authentication & Validation
+                             │
+                             ▼
+                Multi-Format Document Parsing
+             (PyPDF / python-docx / TextLoader)
+                             │
+                             ▼
+                Recursive Character Chunking
+            (Chunk Size: 900, Overlap: 120 chars)
+                             │
+                             ▼
+                OpenAI Vector Embedding Batch
+               (Model: text-embedding-3-small)
+                             │
+                             ▼
+             Pinecone Serverless Upsert Operation
+             (Namespace: company-it-kb, Metadata)
+                             │
+                             ▼
+               LangSmith Ingestion Trace Logged
+                             │
+                             ▼
+           JSON Response to UI (Chunks, Status, IDs)
+```
+
+---
+
+### Flow C: Continuous RAGAS Evaluation Lifecycle
+
+```text
+                 Admin Triggers Benchmark Run
+             (UI / CLI evaluate_ragas.py / REST API)
+                             │
+                             ▼
+             Curated Golden Benchmark Dataset Loaded
+           (8 Enterprise IT Scenarios with Ground Truth)
+                             │
+                             ▼
+             Batch Execution through Agentic RAG
+              (Questions processed via LangGraph)
+                             │
+                             ▼
+          Extracted Pipeline Outputs for Each Case:
+         - question, answer, retrieved_contexts, ground_truth
+                             │
+                             ▼
+             RAGAS Multi-Metric Evaluation Engine
+        ┌────────────────────┬────────────────────┐
+        │                    │                    │
+        ▼                    ▼                    ▼
+  Faithfulness        Answer Relevancy    Context Precision & Recall
+ (Hallucination      (Question Alignment) (Retrieval Quality Ranking
+  Grounding Check)                         & Ground Truth Coverage)
+        │                    │                    │
+        └────────────────────┼────────────────────┘
+                             │
+                             ▼
+               Composite Overall Quality Score
+                             │
+              ┌──────────────┴──────────────┐
+              ▼                             ▼
+   LangSmith Synchronization      SQLite Evaluation Store
+  - Evaluator reasoning traces   - ragas_eval_runs table
+  - Numeric feedback tags:       - ragas_eval_results table
+    ragas_faithfulness, ...      - Detailed sample breakdown
+              │                             │
+              └──────────────┬──────────────┘
+                             ▼
+               UI Dashboard & Visual Gauges
+            (Real-time progress, scores, traces)
+```
+
+---
+
+## 4. Backend Architecture & Implementation Deep Dive
 
 ### Backend Directory Structure
 ```text
 backend/
 ├── api/
-│   ├── routes.py              # REST API route handlers (chat, ingest, health, audit, feedback)
+│   ├── routes.py              # REST API route handlers (chat, ingest, health, audit, feedback, eval)
 │   └── schemas.py             # Pydantic request/response models with JSON Schema metadata
 ├── core/
 │   ├── config.py              # Centralized Pydantic BaseSettings & environment loader
@@ -105,75 +294,57 @@ backend/
 │   └── workflow.py            # LangGraph StateGraph agent definition & entrypoint
 ├── services/
 │   ├── audit.py               # SQLite audit repository with telemetry & feedback schema
+│   ├── evaluation.py          # RAGAS evaluation engine, Golden Benchmark & LangSmith metric sync
 │   ├── ingestion.py           # Multi-format document loader & recursive character chunker
 │   └── observability.py       # LangSmith runtime setup, trace URL builder & feedback sync
 ├── Dockerfile                 # Container definition for the backend service
 ├── main.py                    # FastAPI application initialization & CORS middleware
-└── requirements.txt           # Python dependency specifications
+└── requirements.txt           # Python dependency specifications (LangChain, Ragas, Datasets)
 ```
 
-### Agentic RAG Workflow (LangGraph State Machine)
-Unlike standard linear RAG pipelines (*Question $\rightarrow$ Retrieve $\rightarrow$ Generate*), this copilot employs an **evaluative state graph** that dynamically routes, verifies, and rewrites queries based on evidence sufficiency:
+### LangGraph Agentic State Machine
+The core intelligence lives in [`backend/rag/workflow.py`](file:///home/summit/Music/Agentic_Enterprise_RAG_Pipeline/backend/rag/workflow.py). It uses `langgraph.graph.StateGraph` configured with `AgentState`:
 
-```text
-                     User Question
-                           │
-                           ▼
-                 [1] Route Question
-                 /                \
-      (Greeting / Chitchat)       (IT Support Query)
-               │                          │
-               ▼                          ▼
-      Direct LLM Answer          [2] Retrieve from Pinecone
-                                          │
-                                          ▼
-                               [3] Grade Private Evidence
-                               /                        \
-                        (GOOD)                            (WEAK)
-                          │                                  │
-                          ▼                                  ▼
-                 Generate Answer                    [4] Tavily Web Search
-                 from Private KB                             │
-                                                             ▼
-                                                    [5] Grade Web Evidence
-                                                    /                    \
-                                             (GOOD)                        (WEAK)
-                                               │                              │
-                                               ▼                              ▼
-                                      Generate Answer             [6] Rewrite Query
-                                      from Web Sources                        │
-                                                                   Retry Private KB
-                                                                              │
-                                                                    Max Retries Exceeded?
-                                                                    /                   \
-                                                                 (No)                   (Yes)
-                                                                  │                       │
-                                                             Loop to [2]         Insufficient Evidence
+```python
+class AgentState(TypedDict):
+    question: str
+    active_query: str
+    route: str
+    kb_docs: List[Document]
+    kb_grade: str
+    web_results: str
+    web_grade: str
+    answer: str
+    citations: List[Dict[str, str]]
+    trace: List[str]
+    retry_count: int
+    run_id: Optional[str]
+    trace_url: Optional[str]
 ```
 
-#### Node-by-Node Explanation:
-1. **`route_question`**: Uses `ChatOpenAI` with structured output (`RouteDecision`) to classify user intent into `kb` (IT support, technical questions, internal policies) or `direct` (greetings, pleasantries).
-2. **`retrieve_kb`**: Embeds the active query using OpenAI `text-embedding-3-small` (1536 dim) and retrieves the top-$K$ most relevant document chunks from the Pinecone vector index.
-3. **`grade_kb`**: Self-reflective evaluator LLM grades retrieved internal chunks as either `good` (sufficient to answer authoritatively) or `weak` (insufficient coverage).
-4. **`search_web`**: If internal evidence is weak, falls back to the Tavily AI Search API to query public vendor documentation and live service status.
-5. **`grade_web`**: Evaluates the external search snippets to ensure relevance and reliability before answering.
-6. **`rewrite_query`**: If both internal and external evidence fail grading, rewrites the query with technical synonyms and keywords, increments the retry counter, and cycles back to vector retrieval.
-7. **`generate_from_kb`**: Generates a grounded response strictly synthesized from internal documents, returning citations with filenames.
-8. **`generate_from_web`**: Generates a response from external web snippets with an explicit notice that guidance originates outside the internal knowledge base.
-9. **`direct_answer`**: Provides conversational responses for greetings without incurring vector database or web search latency.
-10. **`insufficient`**: Gracefully stops when maximum retry limits are reached without adequate evidence, advising the user to contact the IT help desk.
+#### Graph Edge Conditions:
+- `route_question` $\rightarrow$ conditional edge: if `direct` $\rightarrow$ `direct_answer`; if `kb` $\rightarrow$ `retrieve_kb`.
+- `grade_kb` $\rightarrow$ conditional edge: if `good` $\rightarrow$ `generate_from_kb`; if `weak` $\rightarrow$ `search_web`.
+- `grade_web` $\rightarrow$ conditional edge: if `good` $\rightarrow$ `generate_from_web`; if `weak` and `retry_count < max_retries` $\rightarrow$ `rewrite_query`; otherwise $\rightarrow$ `insufficient`.
+- `rewrite_query` $\rightarrow$ cycles back to `retrieve_kb`.
 
-### Vector Database & Ingestion Engine
-- **Pinecone Serverless**: Managed vector database with automated index dimension reconciliation (1536 dimensions for `text-embedding-3-small`).
-- **Supported File Types**: `.pdf` (via `pypdf`), `.docx` (via `python-docx`), `.txt`, and `.md` (via `TextLoader`).
-- **Recursive Chunking**: Text is split using `RecursiveCharacterTextSplitter(chunk_size=900, chunk_overlap=120)`.
-- **Admin Authentication**: Document upload endpoint (`POST /api/ingest`) requires the `X-Admin-Key` header.
+### Vector Store & Semantic Search
+- **Pinecone Serverless**: Cloud-native vector index with cosine similarity metric.
+- **Index Dimensions**: 1536 dimensions matching `text-embedding-3-small`.
+- **Partitioning**: Knowledge base documents are segregated under the `company-it-kb` namespace.
+- **Auto-Reconciliation**: If the configured index does not exist during startup, [`backend/rag/vectorstore.py`](file:///home/summit/Music/Agentic_Enterprise_RAG_Pipeline/backend/rag/vectorstore.py) automatically provisions it.
+
+### Audit Trail & SQLite Persistence
+The system persists runtime activity locally in `data/audit.db`:
+- **`query_audit`**: Stores employee question, routing decisions, source used, reasoning trace, LangSmith `run_id`, `trace_url`, and user feedback ratings.
+- **`ragas_eval_runs`**: Stores benchmark run ID, experiment name, timestamp, number of samples, aggregate metric scores, tokens used, and cost.
+- **`ragas_eval_results`**: Stores per-sample evaluations, expected ground truth, generated answer, metric scores, and LangSmith deep-links.
 
 ---
 
-## 4. Frontend Architecture & Deep Dive
+## 5. Frontend Architecture & UI Modules
 
-The frontend is built using **Next.js 16 (App Router)**, **React 19**, **TypeScript**, and **Tailwind CSS**, providing an enterprise IT copilot interface.
+The frontend is built with **Next.js 16 (App Router)**, **React 19**, **TypeScript**, and **Tailwind CSS**, designed as an enterprise IT operations dashboard.
 
 ### Frontend Directory Structure
 ```text
@@ -182,17 +353,18 @@ frontend/
 │   ├── app/
 │   │   ├── globals.css        # Tailwind CSS directives & custom utility classes
 │   │   ├── layout.tsx         # Root layout with metadata and next-themes provider
-│   │   ├── page.tsx           # Main application dashboard (Chat / Ingest / Audit)
+│   │   ├── page.tsx           # Main application dashboard (Chat / Ingest / Audit / Eval)
 │   │   └── providers.tsx      # ThemeProvider wrapper for dark/light mode
 │   ├── components/
 │   │   ├── AuditSection.tsx   # Query audit table with trace views and LangSmith run links
 │   │   ├── ChatSection.tsx    # Interactive chat UI, trace timeline accordion & feedback buttons
+│   │   ├── EvalSection.tsx    # RAGAS metrics dashboard, benchmark runner & sample evaluation table
 │   │   ├── HealthBadge.tsx    # Real-time backend connectivity badge with polling
 │   │   ├── IngestSection.tsx  # Document upload portal with admin key authentication
 │   │   ├── Navbar.tsx         # Navigation header, status indicators & external docs links
 │   │   └── ThemeToggle.tsx    # Dark/light theme toggle switch
 │   ├── lib/
-│   │   ├── api.ts             # Type-safe API client (chat, ingest, health, audit, feedback)
+│   │   ├── api.ts             # Type-safe API client (chat, ingest, health, audit, feedback, eval)
 │   │   └── utils.ts           # Styling helper utilities (clsx, tailwind-merge)
 │   └── types/
 │       └── index.ts           # TypeScript interfaces matching backend Pydantic models
@@ -202,59 +374,143 @@ frontend/
 └── tailwind.config.ts         # Custom Tailwind color palette and design tokens
 ```
 
-### Core UI Modules
-- **`ChatSection`**:
-  - Full conversation history with responsive chat bubbles.
-  - Collapsible **LangGraph Reasoning Trace** accordion showing each step taken by the agent.
-  - Interactive **Helpful (👍) / Unhelpful (👎)** evaluation buttons that record feedback directly in LangSmith and SQLite.
-  - Direct **"LangSmith Trace ↗"** link on assistant messages for instant observability.
-  - Citation badges with external links or private file indicators.
-  - Suggested starter prompts for quick testing.
-- **`IngestSection`**:
-  - Drag-and-drop document upload interface with file format validation.
-  - Password-protected admin key input field (`X-Admin-Key`).
-  - Real-time indexing summary (total chunks created, Pinecone vector IDs generated).
-- **`AuditSection`**:
-  - Paginated audit log table displaying historical employee queries.
-  - Source categorization badges (`Private KB`, `Web Fallback`, `Direct`).
-  - Expandable trace timelines showing the agent's exact decision tree.
-  - Run ID display and direct LangSmith project trace links.
-  - Filter logs by routing source (All / Private KB / Web / Direct).
-- **`Navbar` & `HealthBadge`**:
-  - Auto-polling service health badge (green pulsing when online, red alert with retry when offline).
-  - Quick-access buttons for FastAPI Swagger Docs (`/docs`) and the LangSmith Dashboard.
-  - Light and dark theme toggle.
+### Four Core Dashboard Views
+
+#### 1. Copilot Chat (`ChatSection.tsx`)
+- Conversational chat interface with optimistic updates and markdown rendering.
+- **Collapsible Reasoning Trace Accordion**: Displays real-time decision steps taken by the LangGraph agent (`Router → KB`, `KB evidence grade → GOOD`, etc.).
+- **Provenance Citations**: Displays source tags (`Private KB` or `Web Fallback`) with document names and URLs.
+- **Closed-Loop User Evaluation**: Interactive **Helpful (👍) / Unhelpful (👎)** buttons that record feedback in LangSmith and SQLite.
+- **Instant Observability**: Every assistant message includes a direct **"LangSmith Trace ↗"** button.
+
+#### 2. Knowledge Ingestion (`IngestSection.tsx`)
+- Drag-and-drop document upload interface supporting `.pdf`, `.docx`, `.txt`, and `.md`.
+- Protected by `ADMIN_API_KEY` with visual authentication status.
+- Real-time indexing summary displaying created chunks, vector IDs, and file metadata.
+
+#### 3. Audit Logs (`AuditSection.tsx`)
+- Historical audit table of all enterprise queries.
+- Source filter tabs (`All`, `Private KB`, `Web Fallback`, `Direct`).
+- Expandable trace inspection, user feedback scores, and LangSmith deep-links.
+
+#### 4. RAGAS Pipeline Evaluation (`EvalSection.tsx`)
+- One-click execution of the **Golden Benchmark Suite** with customizable test case selection.
+- Visual metric gauges: **Overall Composite Score**, **Faithfulness**, **Answer Relevancy**, **Context Precision**, and **Context Recall**.
+- Detailed sample evaluation table comparing Ground Truth vs Agent Generated Answer.
+- Direct links to LangSmith traces for individual evaluation queries.
+- Historical evaluation runs explorer with run switcher and audit log.
 
 ### Reverse Proxy & API Integration
-To eliminate CORS issues and port routing discrepancies in containerized environments:
-- The Next.js server proxies all `/api/:path*` requests internally to `BACKEND_URL` (default: `http://backend:8080` in Docker or `http://127.0.0.1:8080` locally).
-- The client-side application uses relative URLs (`/api/chat`, `/api/health`), allowing it to work seamlessly on any host or port without rebuilding container images.
+To eliminate CORS and host-port friction in containerized environments:
+- The Next.js server proxies `/api/:path*` requests internally to `BACKEND_URL` (`http://backend:8080` in Docker or `http://127.0.0.1:8080` locally).
+- The client-side code uses clean relative URLs (`/api/chat`, `/api/eval/run`), allowing the application to work seamlessly across different domains and ports.
 
 ---
 
-## 5. Technology Stack Summary
+## 6. Continuous RAGAS Pipeline Evaluation & LangSmith Observability
+
+> **"LangSmith gives you the trace to see what went wrong; RAGAS gives you a numeric score for how good the RAG pipeline is."**
+
+This project integrates **RAGAS** (Retrieval Augmented Generation Assessment) to provide automated, quantifiable scoring across the entire Agentic RAG workflow. Because RAGAS evaluators are built on top of LangChain, their reasoning steps automatically stream into LangSmith under the active project, while numeric quality scores are synchronized to LangSmith trace runs as feedback keys.
+
+### Core RAGAS Metrics Explained
+
+| Metric | Dimension | Target Score | Enterprise Impact |
+|---|---|---|---|
+| **Faithfulness** | Generation Groundedness | $\ge 0.85$ | **Hallucination Detection**: Assesses whether every claim in the generated answer can be strictly inferred from the retrieved context. Prevents inaccurate technical commands. |
+| **Answer Relevancy** | Generation Quality | $\ge 0.80$ | **Responsiveness**: Evaluates whether the response directly addresses the employee's query without verbose fluff or incomplete answers. |
+| **Context Precision** | Retrieval Quality | $\ge 0.75$ | **Signal-to-Noise Ratio**: Assesses whether the most relevant document chunks are ranked higher than irrelevant chunks in the top-$K$ retrieval. |
+| **Context Recall** | Retrieval Quality | $\ge 0.80$ | **Coverage**: Compares retrieved context against the authoritative Ground Truth to verify that all necessary facts were retrieved. |
+| **Overall Score** | Composite Index | $\ge 0.80$ | **Harmonic Benchmark Score**: Single aggregate quality index across all four dimensions. |
+
+### Dual LangSmith + RAGAS Synergy
+- **Reasoning Tracing**: Evaluator LLMs are wrapped with `LangchainLLMWrapper`, ensuring prompt tokens, latency, and evaluator thought processes stream into LangSmith.
+- **Automated Feedback Tags**: For every evaluated query, numeric scores are pushed directly to the corresponding LangSmith trace run via `client.create_feedback()`:
+  - `key="ragas_faithfulness"`
+  - `key="ragas_answer_relevancy"`
+  - `key="ragas_context_precision"`
+  - `key="ragas_context_recall"`
+
+### Curated Golden Benchmark Suite
+Located in [`backend/services/evaluation.py`](file:///home/summit/Music/Agentic_Enterprise_RAG_Pipeline/backend/services/evaluation.py), the benchmark dataset comprises 8 realistic enterprise IT scenarios:
+
+1. **`tc-vpn-01` (VPN)**: *"How do I connect to the company VPN from home?"* $\rightarrow$ Expected: `private_kb`.
+2. **`tc-pwd-02` (Password)**: *"What is the company password policy and how do I reset my password?"* $\rightarrow$ Expected: `private_kb`.
+3. **`tc-mfa-03` (Security)**: *"Can IT support ask me to share my MFA code over phone or chat?"* $\rightarrow$ Expected: `private_kb`.
+4. **`tc-soft-04` (Software)**: *"Can I install third-party software on my work laptop?"* $\rightarrow$ Expected: `private_kb`.
+5. **`tc-lost-05` (Hardware)**: *"What should I do immediately if my company laptop is lost or stolen?"* $\rightarrow$ Expected: `private_kb`.
+6. **`tc-email-06` (Email)**: *"What steps should I take if I cannot send or receive email?"* $\rightarrow$ Expected: `private_kb`.
+7. **`tc-teams-07` (Vendor Outage)**: *"What is the latest Microsoft Teams service outage status and guidance?"* $\rightarrow$ Expected: `web_search`.
+8. **`tc-chat-08` (Chitchat)**: *"Hello! Can you help me with IT support?"* $\rightarrow$ Expected: `direct`.
+
+### Evaluation Execution Methods
+
+#### Method 1: Web UI Dashboard
+1. Navigate to the **RAGAS Eval** tab in the top navigation bar.
+2. Select desired benchmark test cases.
+3. (Optional) Provide a custom experiment name (e.g., `sprint_12_benchmark`).
+4. Click **Start Benchmark Run**.
+5. View real-time metric gauge cards, compare generated answers with ground truths, and click **View Trace** to inspect the run in LangSmith.
+
+#### Method 2: Command-Line Interface (CLI)
+A dedicated CLI runner is available at the project root:
+
+```bash
+# List all 8 benchmark test cases
+python evaluate_ragas.py --list
+
+# Run full evaluation benchmark across all test cases
+python evaluate_ragas.py --name "release_candidate_v1"
+
+# Run evaluation on a subset of test cases
+python evaluate_ragas.py --samples 3 --name "quick_check"
+```
+
+#### Method 3: REST API Endpoints
+```bash
+# 1. Fetch benchmark test cases
+curl -X GET "http://localhost:8080/api/eval/benchmark"
+
+# 2. Trigger an evaluation run
+curl -X POST "http://localhost:8080/api/eval/run" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "test_case_ids": ["tc-vpn-01", "tc-pwd-02", "tc-mfa-03"],
+    "experiment_name": "security_subset_eval"
+  }'
+
+# 3. Retrieve historical evaluation runs
+curl -X GET "http://localhost:8080/api/eval/history?limit=10"
+
+# 4. Retrieve run details and per-sample scores
+curl -X GET "http://localhost:8080/api/eval/history/1"
+```
+
+---
+
+## 7. Technology Stack Summary
 
 | Layer | Technology | Purpose |
 |---|---|---|
-| **Frontend UI** | Next.js 16 (App Router), React 19, TypeScript | Reactive, component-driven enterprise web dashboard |
-| **Styling & Icons** | Tailwind CSS, Lucide Icons, next-themes | Modern UI with dark/light mode support |
-| **Backend API** | FastAPI, Uvicorn, Pydantic Settings | Asynchronous REST API with auto-generated OpenAPI documentation |
-| **Agent Workflow** | LangGraph, LangChain Core | Cyclic state machine for routing, evidence grading, and retries |
-| **LLM Engine** | OpenAI `gpt-4o-mini` | Low-latency model for routing, grading, rewriting, and answer generation |
+| **Frontend Framework** | Next.js 16 (App Router), React 19, TypeScript | Reactive, component-driven enterprise web dashboard |
+| **Styling & Design** | Tailwind CSS, Lucide Icons, next-themes | Modern UI with dark/light mode and responsive layouts |
+| **Backend API** | FastAPI, Uvicorn, Pydantic BaseSettings | High-performance asynchronous REST API with OpenAPI documentation |
+| **Agentic Workflow** | LangGraph, LangChain Core | Cyclical state machine with intelligent routing and self-reflection |
+| **LLM Engine** | OpenAI `gpt-4o-mini` | Low-latency model for routing, evidence grading, and grounded generation |
 | **Embeddings** | OpenAI `text-embedding-3-small` | 1536-dimensional semantic vector embeddings |
-| **Vector Database** | Pinecone (Serverless) | Enterprise vector database for indexed IT handbooks and runbooks |
-| **External Search** | Tavily Search API | Search fallback for live incident reports and vendor documentation |
-| **Document Processing** | PyPDF, python-docx, LangChain Text Splitters | Document ingestion and recursive text chunking |
-| **Observability & Tracing** | LangSmith | End-to-end trace tracking, node latencies, token costs, and user feedback |
-| **Audit Logging** | SQLite (`data/audit.db`) | Local persistence of questions, routing paths, and execution traces |
+| **Vector Database** | Pinecone (Serverless) | Cloud vector database partitioned by namespace for IT documentation |
+| **Web Search Fallback**| Tavily Search API | Search fallback for live incident reports and vendor documentation |
+| **Document Processing**| PyPDF, python-docx, LangChain Text Splitters | Multi-format document parsing and recursive character chunking |
+| **Observability** | LangSmith | End-to-end trace tracking, node latencies, token costs, and user feedback |
+| **Pipeline Evaluation**| RAGAS (v0.2+) & Datasets | Faithfulness, Answer Relevancy, Context Precision & Context Recall metrics |
+| **Audit Repository** | SQLite (`data/audit.db`) | Local persistence of queries, routing paths, eval runs, and execution traces |
 | **Containerization** | Docker, Docker Compose | Multi-container production deployment with health checks and volume mounts |
 
 ---
 
-## 6. Environment Configuration
+## 8. Environment Configuration
 
 Copy the example environment template:
-
 ```bash
 cp .env.example .env
 ```
@@ -285,7 +541,7 @@ cp .env.example .env
 
 ---
 
-## 7. Quick Start with Docker Compose (Recommended)
+## 9. Quick Start with Docker Compose
 
 Docker Compose builds and launches both the frontend and backend containers with isolated networking, persistent volumes, and automatic health checks.
 
@@ -322,7 +578,7 @@ docker compose down -v
 
 ---
 
-## 8. Manual Local Development Setup
+## 10. Manual Local Development Setup
 
 If you prefer running services directly on your host machine without Docker:
 
@@ -360,47 +616,7 @@ The frontend will be available at [http://localhost:3000](http://localhost:3000)
 
 ---
 
-## 9. Observability & Tracing with LangSmith
-
-This project features native, production-grade observability powered by **LangSmith**:
-
-```text
-User Request ──► LangGraph StateGraph ──► OpenAI / Pinecone / Tavily
-                        │
-                        ▼ (Automatic Telemetry & Traces)
-                 LangSmith Dashboard
-         ├── Graph Step Transitions & Node Latencies
-         ├── Router Classification Inputs & Decisions
-         ├── Evidence Grading Reasoning & Confidence
-         ├── Tavily Tool Call Queries & Raw Web Results
-         ├── Token Usage & Model Invocation Costs
-         ├── Document Ingestion & Chunk Indexing (@traceable)
-         └── User Feedback Ratings (👍 / 👎 via /api/feedback)
-```
-
-### How to Enable LangSmith Tracing
-1. **Get an API Key**: Sign up at [https://smith.langchain.com/](https://smith.langchain.com/) and generate an API key (`lsv2_...`).
-2. **Add to `.env`**:
-   ```env
-   LANGCHAIN_TRACING_V2=true
-   LANGCHAIN_API_KEY=lsv2_pt_your_actual_api_key_here
-   LANGCHAIN_PROJECT=enterprise-it-support-rag
-   LANGCHAIN_ENDPOINT=https://api.smith.langchain.com
-   ```
-3. **Restart Services**:
-   ```bash
-   docker compose up -d
-   ```
-
-### Observability Features in Action
-- **Live Trace Links**: Every response generated in the Chat UI and recorded in the Audit table includes an **"Open in LangSmith"** link directing straight to that specific execution trace.
-- **Node-by-Node Inspection**: Inspect individual state transitions (`route_question` $\rightarrow$ `retrieve_kb` $\rightarrow$ `grade_kb` $\rightarrow$ `search_web` $\rightarrow$ `grade_web` $\rightarrow$ `generate`).
-- **Closed-Loop User Evaluation**: The Chat UI provides helpfulness buttons (👍 / 👎) that push evaluation scores and user comments back to LangSmith for prompt tuning and error analysis.
-- **Ingestion Pipeline Tracing**: Parsing (`load_file`), text chunking (`chunk_documents`), and Pinecone indexing (`add_documents`) are wrapped with `@traceable` spans.
-
----
-
-## 10. Interactive Classroom Demo Scenarios
+## 11. Interactive Enterprise Demo Scenarios
 
 Test these curated scenarios in the chat UI to observe how the agent evaluates queries and adjusts its workflow:
 
@@ -449,26 +665,7 @@ Test these curated scenarios in the chat UI to observe how the agent evaluates q
 
 ---
 
-## 11. Knowledge Ingestion
-
-You can upload new enterprise documents through the UI or the REST API. Supported formats: `.pdf`, `.docx`, `.txt`, `.md`.
-
-### Via the Web UI:
-1. Navigate to the **Knowledge Ingestion** tab in the dashboard.
-2. Enter the configured `ADMIN_API_KEY` (default: `change-me`).
-3. Drag and drop or browse for your document.
-4. Click **Upload & Index Document**. The backend will parse, chunk, embed, and upsert the vectors directly into Pinecone.
-
-### Via cURL:
-```bash
-curl -X POST "http://localhost:8080/api/ingest" \
-  -H "X-Admin-Key: change-me" \
-  -F "file=@/path/to/your/document.pdf"
-```
-
----
-
-## 12. REST API Reference
+## 12. Complete REST API Reference
 
 | Method | Endpoint | Description | Auth Required |
 |---|---|---|---|
@@ -479,6 +676,10 @@ curl -X POST "http://localhost:8080/api/ingest" \
 | `POST` | `/api/ingest` | Upload and vectorize enterprise document | `X-Admin-Key` header |
 | `GET` | `/api/ingest/supported-formats` | Returns list of supported file formats | No |
 | `GET` | `/api/audit` | Retrieve historical queries, LangSmith run IDs, and feedback | No |
+| `GET` | `/api/eval/benchmark` | Retrieve Golden Benchmark test case suite for evaluation | No |
+| `POST` | `/api/eval/run` | Execute Agentic RAG and run RAGAS evaluation with LangSmith metrics | No |
+| `GET` | `/api/eval/history` | Retrieve historical RAGAS benchmark runs and aggregate scores | No |
+| `GET` | `/api/eval/history/{run_id}` | Retrieve detailed breakdown and per-query scores for an evaluation run | No |
 
 ### Sample Chat Request
 ```bash
@@ -523,3 +724,46 @@ curl -X POST "http://localhost:8080/api/feedback" \
   }'
 ```
 
+### Sample RAGAS Evaluation Request
+```bash
+curl -X POST "http://localhost:8080/api/eval/run" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "test_case_ids": ["tc-vpn-01", "tc-pwd-02"],
+    "experiment_name": "sprint_12_evaluation"
+  }'
+```
+
+### Sample RAGAS Evaluation Response
+```json
+{
+  "eval_run_id": 1,
+  "experiment_name": "sprint_12_evaluation",
+  "created_at": "2026-11-09T05:00:00.000000+00:00",
+  "num_samples": 2,
+  "scores": {
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92,
+    "context_precision": 0.88,
+    "context_recall": 0.90,
+    "overall_score": 0.9125
+  },
+  "total_tokens": 3450,
+  "total_cost": 0.005175,
+  "results": [
+    {
+      "id": 1,
+      "question": "How do I connect to the company VPN from home?",
+      "answer": "Install the NovaSecure VPN client from the Software Portal...",
+      "ground_truth": "Install the NovaSecure VPN client from the internal Software Portal...",
+      "source_used": "private_kb",
+      "faithfulness": 0.95,
+      "answer_relevancy": 0.92,
+      "context_precision": 0.88,
+      "context_recall": 0.90,
+      "langsmith_run_id": "a1b2c3d4-0001-0000-0000-000000000000",
+      "trace_url": "https://smith.langchain.com/projects/enterprise-it-support-rag?filter=eq(id, 'a1b2c3d4-0001-0000-0000-000000000000')"
+    }
+  ]
+}
+```

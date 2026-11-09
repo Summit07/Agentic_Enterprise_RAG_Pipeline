@@ -26,17 +26,20 @@ try:
     from backend.core.logging import configure_logging
     from backend.services.audit import init_db
     from backend.services.observability import setup_langsmith
+    from backend.services.evaluation import init_eval_db
 except ImportError:
     from api.routes import router
     from core.config import get_settings, BASE_DIR
     from core.logging import configure_logging
     from services.audit import init_db
     from services.observability import setup_langsmith
+    from services.evaluation import init_eval_db
 
-# Initialize logging, database, and LangSmith observability
+# Initialize logging, database, LangSmith observability, and evaluation repository
 configure_logging()
 settings = get_settings()
 init_db()
+init_eval_db()
 setup_langsmith()
 
 # OpenAPI / Swagger Tags Metadata
@@ -52,6 +55,10 @@ tags_metadata = [
     {
         "name": "Audit & Monitoring",
         "description": "Endpoints to inspect user queries, agent decisions, and workflow execution traces.",
+    },
+    {
+        "name": "RAGAS Evaluation",
+        "description": "Automated evaluation benchmarks using RAGAS (Faithfulness, Answer Relevancy, Context Precision, Context Recall) integrated with LangSmith.",
     },
     {
         "name": "System & Health",
