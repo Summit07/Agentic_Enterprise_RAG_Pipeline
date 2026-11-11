@@ -37,7 +37,7 @@ export function Navbar({
   onLogout,
 }: NavbarProps) {
   const swaggerUrl =
-    (process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8080") + "/docs";
+    (process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8080") + "/docs";
 
   const isUserOnly = currentUser?.role === "user";
 

@@ -1070,7 +1070,7 @@ cp .env.example .env
 | `BACKEND_PORT` | Host port mapped to FastAPI backend | `8080` | No |
 | `FRONTEND_PORT` | Host port mapped to Next.js frontend | `3000` | No |
 | `BACKEND_URL` | Backend URL used by Next.js server reverse proxy | `http://backend:8080` | In Docker |
-| `NEXT_PUBLIC_API_URL` | Client API URL (leave blank to use relative proxy) | `""` | Optional |
+| `NEXT_PUBLIC_API_URL` | FastAPI backend base URL called by browser client | `http://localhost:8080` | No |
 
 ---
 

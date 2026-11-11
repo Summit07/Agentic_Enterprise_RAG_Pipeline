@@ -17,9 +17,11 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Optional build-time argument for frontend API base URL
-ARG NEXT_PUBLIC_API_URL=""
+# Build-time arguments for frontend API URL & server rewrite backend
+ARG NEXT_PUBLIC_API_URL="http://localhost:8080"
+ARG BACKEND_URL="http://backend:8080"
 ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+ENV BACKEND_URL=${BACKEND_URL}
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 

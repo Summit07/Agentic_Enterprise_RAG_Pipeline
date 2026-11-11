@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 
 export default function Home() {
+  const apiBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8080";
   const [activeTab, setActiveTab] = useState<"chat" | "ingest" | "audit" | "eval">("chat");
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -170,7 +171,7 @@ export default function Home() {
 
           <div className="flex items-center gap-4">
             <a
-              href="http://127.0.0.1:8080/docs"
+              href={`${apiBase}/docs`}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-indigo-600 dark:hover:text-indigo-400 flex items-center gap-1 transition-colors"
@@ -179,7 +180,7 @@ export default function Home() {
               <ExternalLink className="w-3 h-3" />
             </a>
             <a
-              href="http://127.0.0.1:8080/redoc"
+              href={`${apiBase}/redoc`}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-indigo-600 dark:hover:text-indigo-400 flex items-center gap-1 transition-colors"
