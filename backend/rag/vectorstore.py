@@ -1,17 +1,24 @@
-import time
-from pinecone import Pinecone, ServerlessSpec
+import logging
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional
+import chromadb
+from chromadb.config import Settings as ChromaSettings
 from langchain_openai import OpenAIEmbeddings
-from langchain_pinecone import PineconeVectorStore
+from langchain_chroma import Chroma
 from langsmith import traceable
 
 try:
-    from backend.core.config import get_settings
+    from backend.core.config import BASE_DIR, get_settings
+    from backend.services.ingestion import SUPPORTED, chunk_documents, load_file
 except ImportError:
-    from core.config import get_settings
+    from core.config import BASE_DIR, get_settings
+    from services.ingestion import SUPPORTED, chunk_documents, load_file
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 
 _embeddings = None
+_chroma_client = None
 _vectorstore = None
 
 EMBEDDING_DIMENSIONS = {
@@ -23,6 +30,7 @@ EMBEDDING_DIMENSIONS = {
 
 
 def get_embedding_dimension(model_name: str | None = None) -> int:
+    """Resolve the vector dimension for the configured embedding model."""
     name = (model_name or settings.embedding_model or "").strip()
     if not name:
         raise RuntimeError("Embedding model is not configured")
@@ -40,12 +48,13 @@ def get_embedding_dimension(model_name: str | None = None) -> int:
         return 384
 
     raise ValueError(
-        f"Unsupported embedding model '{model_name or settings.embedding_model}' for Pinecone. "
+        f"Unsupported embedding model '{model_name or settings.embedding_model}' for ChromaDB. "
         "Add the matching dimension to EMBEDDING_DIMENSIONS."
     )
 
 
 def get_embeddings():
+    """Return a singleton OpenAIEmbeddings instance."""
     global _embeddings
     if _embeddings is None:
         if not settings.openai_api_key:
@@ -57,48 +66,85 @@ def get_embeddings():
     return _embeddings
 
 
-def ensure_index():
-    if not settings.pinecone_api_key:
-        raise RuntimeError("PINECONE_API_KEY is missing")
+def get_chroma_persist_path() -> Path:
+    """Resolve the local ChromaDB persistence path cleanly relative to project root."""
+    persist_path = Path(settings.chroma_persist_directory)
+    if not persist_path.is_absolute():
+        persist_path = BASE_DIR / persist_path
+    return persist_path
 
+
+def get_chroma_client():
+    """Return a singleton ChromaDB client (local PersistentClient or remote HttpClient)."""
+    global _chroma_client
+    if _chroma_client is None:
+        chroma_settings = ChromaSettings(anonymized_telemetry=False)
+        if settings.chroma_host:
+            _chroma_client = chromadb.HttpClient(
+                host=settings.chroma_host,
+                port=settings.chroma_port,
+                settings=chroma_settings,
+            )
+        else:
+            persist_path = get_chroma_persist_path()
+            persist_path.mkdir(parents=True, exist_ok=True)
+            _chroma_client = chromadb.PersistentClient(
+                path=str(persist_path),
+                settings=chroma_settings,
+            )
+    return _chroma_client
+
+
+def ensure_collection():
+    """Ensure the configured ChromaDB collection exists with matching dimension metadata."""
+    client = get_chroma_client()
     desired_dimension = get_embedding_dimension()
-    pc = Pinecone(api_key=settings.pinecone_api_key)
-    names = [x["name"] for x in pc.list_indexes()]
+    collection_name = settings.chroma_collection_name
 
-    if settings.pinecone_index_name in names:
-        index_info = pc.describe_index(settings.pinecone_index_name)
-        current_dimension = getattr(index_info, "dimension", None)
-        if current_dimension is None and isinstance(index_info, dict):
-            current_dimension = index_info.get("dimension")
+    existing_names = [col.name for col in client.list_collections()]
+    if collection_name in existing_names:
+        existing_col = client.get_collection(name=collection_name)
+        meta = existing_col.metadata or {}
+        current_dimension = meta.get("embedding_dimension")
+        if current_dimension is not None and int(current_dimension) != desired_dimension:
+            logger.warning(
+                f"ChromaDB collection '{collection_name}' dimension mismatch "
+                f"({current_dimension} != {desired_dimension}); recreating collection."
+            )
+            client.delete_collection(name=collection_name)
 
-        if current_dimension is not None and current_dimension != desired_dimension:
-            pc.delete_index(name=settings.pinecone_index_name)
-            while settings.pinecone_index_name in [x["name"] for x in pc.list_indexes()]:
-                time.sleep(1)
-
-    if settings.pinecone_index_name not in [x["name"] for x in pc.list_indexes()]:
-        pc.create_index(
-            name=settings.pinecone_index_name,
-            dimension=desired_dimension,
-            metric="cosine",
-            spec=ServerlessSpec(cloud="aws", region="us-east-1"),
-        )
-        while not pc.describe_index(settings.pinecone_index_name).status["ready"]:
-            time.sleep(1)
-
-    return pc.Index(settings.pinecone_index_name)
+    return client.get_or_create_collection(
+        name=collection_name,
+        metadata={
+            "hnsw:space": "cosine",
+            "embedding_dimension": desired_dimension,
+        },
+    )
 
 
-def get_vectorstore():
+def get_vectorstore() -> Chroma:
+    """Return a singleton LangChain Chroma vector store backed by the persistent collection."""
     global _vectorstore
     if _vectorstore is None:
-        index = ensure_index()
-        _vectorstore = PineconeVectorStore(
-            index=index,
-            embedding=get_embeddings(),
-            namespace=settings.pinecone_namespace,
+        ensure_collection()
+        _vectorstore = Chroma(
+            client=get_chroma_client(),
+            collection_name=settings.chroma_collection_name,
+            embedding_function=get_embeddings(),
+            collection_metadata={
+                "hnsw:space": "cosine",
+                "embedding_dimension": get_embedding_dimension(),
+            },
         )
     return _vectorstore
+
+
+def reset_vectorstore_cache() -> None:
+    """Reset cached vectorstore/client instances (primarily for testing)."""
+    global _vectorstore, _chroma_client, _embeddings
+    _vectorstore = None
+    _chroma_client = None
+    _embeddings = None
 
 
 ROLE_HIERARCHY = {
@@ -115,16 +161,74 @@ def is_chunk_authorized(chunk, user_role: str = "user") -> bool:
     return chunk_role in allowed
 
 
-def get_retriever():
-    return get_vectorstore().as_retriever(search_kwargs={"k": settings.top_k})
+def _sanitize_metadata(metadata: Optional[Dict[str, Any]], min_role: str) -> Dict[str, Any]:
+    """Normalize chunk metadata to ChromaDB-supported scalar types (str, int, float, bool)."""
+    sanitized: Dict[str, Any] = {}
+    if metadata:
+        for key, value in metadata.items():
+            if value is None:
+                continue
+            if isinstance(value, (str, int, float, bool)):
+                sanitized[key] = value
+            else:
+                sanitized[key] = str(value)
+    sanitized["min_role"] = min_role.lower()
+    return sanitized
 
 
-@traceable(name="pinecone_add_documents", run_type="retriever")
-def add_documents(chunks, min_role: str = "user"):
+def get_retriever(k: Optional[int] = None):
+    """Return a LangChain retriever backed by ChromaDB."""
+    search_k = k or settings.top_k
+    return get_vectorstore().as_retriever(search_kwargs={"k": search_k})
+
+
+@traceable(name="chroma_add_documents", run_type="retriever")
+def add_documents(chunks: Iterable[Any], min_role: str = "user") -> List[str]:
+    """Sanitize metadata, tag role clearance, and persist document chunks into ChromaDB."""
     store = get_vectorstore()
-    for chunk in chunks:
-        if not hasattr(chunk, "metadata") or chunk.metadata is None:
-            chunk.metadata = {}
-        chunk.metadata["min_role"] = min_role.lower()
-    return store.add_documents(chunks)
+    chunk_list = list(chunks)
+    for chunk in chunk_list:
+        raw_meta = getattr(chunk, "metadata", None)
+        chunk.metadata = _sanitize_metadata(raw_meta, min_role=min_role)
+    return store.add_documents(chunk_list)
+
+
+def get_collection_count() -> int:
+    """Return the number of indexed vector chunks in the active ChromaDB collection."""
+    return ensure_collection().count()
+
+
+def seed_sample_kb_if_empty() -> int:
+    """Seed sample enterprise IT KB files into ChromaDB on initial startup when empty."""
+    api_key = (settings.openai_api_key or "").strip()
+    if not api_key or api_key.startswith("your_"):
+        logger.info("Skipping sample KB auto-seed because OPENAI_API_KEY is not configured.")
+        return 0
+
+    try:
+        collection = ensure_collection()
+        if collection.count() > 0:
+            return 0
+
+        sample_dir = Path(settings.sample_kb_dir)
+        if not sample_dir.exists():
+            return 0
+
+        total_chunks = 0
+        for path in sorted(sample_dir.iterdir()):
+            if path.is_file() and path.suffix.lower() in SUPPORTED:
+                docs = load_file(path)
+                chunks = chunk_documents(docs)
+                if chunks:
+                    ids = add_documents(chunks, min_role="user")
+                    total_chunks += len(ids)
+
+        if total_chunks > 0:
+            logger.info(
+                f"✅ Seeded {total_chunks} sample KB chunks into ChromaDB collection '{settings.chroma_collection_name}'."
+            )
+        return total_chunks
+    except Exception as exc:
+        logger.warning(f"⚠️ Could not auto-seed sample KB into ChromaDB: {exc}")
+        return 0
 

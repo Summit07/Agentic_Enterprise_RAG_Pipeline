@@ -105,15 +105,18 @@ def route_after_router(state: AgentState) -> Literal["retrieve_kb", "direct_answ
 
 def retrieve_kb(state: AgentState):
     user_role = state.get("user_role", "user")
-    raw_docs = get_retriever().invoke(state["current_query"])
+    # Over-fetch for lower clearance roles so filtering restricted chunks still yields up to top_k authorized results
+    fetch_k = settings.top_k if user_role.lower() == "superadmin" else max(settings.top_k * 2, 6)
+    raw_docs = get_retriever(k=fetch_k).invoke(state["current_query"])
     authorized_docs = [d for d in raw_docs if is_chunk_authorized(d, user_role)]
     restricted_count = len(raw_docs) - len(authorized_docs)
+    final_docs = authorized_docs[: settings.top_k]
 
-    msg = f"Private KB retrieval → {len(authorized_docs)} chunks"
+    msg = f"Private KB retrieval → {len(final_docs)} chunks"
     if restricted_count > 0:
         msg += f" ({restricted_count} restricted chunks filtered for role '{user_role}')"
 
-    return {"kb_docs": authorized_docs, "trace": add_trace(state, msg)}
+    return {"kb_docs": final_docs, "trace": add_trace(state, msg)}
 
 
 def grade_kb(state: AgentState):

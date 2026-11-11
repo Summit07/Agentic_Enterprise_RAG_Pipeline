@@ -51,7 +51,7 @@ export default function Home() {
 
   const workflowSteps = [
     { num: 1, title: "Router", desc: "KB vs Direct", icon: Compass, color: "text-indigo-500" },
-    { num: 2, title: "Private KB", desc: "Pinecone Top-K", icon: Database, color: "text-purple-500" },
+    { num: 2, title: "Private KB", desc: "ChromaDB Top-K", icon: Database, color: "text-purple-500" },
     { num: 3, title: "Evidence Grade", desc: "Self-Reflection", icon: CheckCircle, color: "text-emerald-500" },
     { num: 4, title: "Web Fallback", desc: "Tavily Search", icon: Globe, color: "text-amber-500" },
     { num: 5, title: "Adaptive Rewrite", desc: "Keyword Boost", icon: RefreshCw, color: "text-blue-500" },
@@ -165,7 +165,7 @@ export default function Home() {
               Enterprise IT Support Copilot
             </span>
             <span>•</span>
-            <span>Next.js 16 + FastAPI + LangGraph + Pinecone + Redis + JWT RBAC</span>
+            <span>Next.js 16 + FastAPI + LangGraph + ChromaDB + Redis + JWT RBAC</span>
           </div>
 
           <div className="flex items-center gap-4">

@@ -94,7 +94,7 @@ class IngestResponse(BaseModel):
     )
     ids_created: int = Field(
         ...,
-        description="Total vector embedding IDs stored in the Pinecone vector index",
+        description="Total vector embedding IDs stored in the ChromaDB vector collection",
         json_schema_extra={"example": 12},
     )
 

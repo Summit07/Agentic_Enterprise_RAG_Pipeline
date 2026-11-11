@@ -344,7 +344,7 @@ def chat(
     summary="Ingest Document into Knowledge Base (Admin/Superadmin)",
     description=(
         "Upload a support document (PDF, TXT, Markdown, or DOCX). The file will be parsed, "
-        "split into overlapping text chunks, converted into vector embeddings, and stored in Pinecone. "
+        "split into overlapping text chunks, converted into vector embeddings, and stored in ChromaDB. "
         "Requires Admin/Superadmin JWT role or valid X-Admin-Key."
     ),
     responses={

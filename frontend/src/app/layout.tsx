@@ -5,7 +5,7 @@ import { Providers } from "./providers";
 export const metadata: Metadata = {
   title: "Enterprise IT Support Copilot | Agentic RAG",
   description:
-    "Autonomous Enterprise IT Support Agent powered by LangGraph, Pinecone, OpenAI, and Tavily web search.",
+    "Autonomous Enterprise IT Support Agent powered by LangGraph, ChromaDB, OpenAI, and Tavily web search.",
 };
 
 export default function RootLayout({

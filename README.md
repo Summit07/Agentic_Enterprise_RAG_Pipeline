@@ -1,6 +1,6 @@
 # Agentic Enterprise RAG Pipeline
 
-An end-to-end **Forward Deployed Engineer (FDE) project** that elevates a notebook-style Agentic RAG workflow into a production-grade, highly observable enterprise product using **FastAPI, LangGraph, Pinecone, OpenAI, Tavily, Next.js 16, TypeScript, Tailwind CSS, LangSmith, RAGAS, and Docker Compose**.
+An end-to-end **Forward Deployed Engineer (FDE) project** that elevates a notebook-style Agentic RAG workflow into a production-grade, highly observable enterprise product using **FastAPI, LangGraph, ChromaDB, OpenAI, Tavily, Next.js 16, TypeScript, Tailwind CSS, LangSmith, RAGAS, and Docker Compose**.
 
 ---
 
@@ -144,7 +144,7 @@ Deliver a resilient, autonomous IT Support Copilot that:
                      ┌────────┴────────┬──────────────┘                                │
                      ▼                 ▼                                               │
                ┌──────────────┐ ┌──────────────┐                                      │
-               │ Pinecone DB  │ │  Tavily API  │                                      │
+               │   ChromaDB   │ │  Tavily API  │                                      │
                │ (Private KB) │ │  (Web Search)│                                      │
                │ - Chunk-level│ └──────┬───────┘                                      │
                │   Clearance  │        │                                              │
@@ -194,7 +194,7 @@ Unlike standard linear RAG pipelines (*Question $\rightarrow$ Retrieve $\rightar
                                        (RBAC Violation)                  (Clean Query)
                                               │                                │
                                               ▼                                ▼
-                                     Halt Execution               [3] Retrieve from Pinecone
+                                     Halt Execution               [3] Retrieve from ChromaDB
                                    (Access Denied ⛔)              (Filtered by user's role)
                                                                                │
                                                                                ▼
@@ -228,7 +228,7 @@ Unlike standard linear RAG pipelines (*Question $\rightarrow$ Retrieve $\rightar
 #### Step-by-Step Flow Description:
 1. **Routing**: `ChatOpenAI` with Pydantic structured output (`RouteDecision`) determines whether the message is casual conversation (`direct`) or an enterprise IT inquiry (`kb`).
 2. **RBAC Guardrail Verification**: Before querying internal infrastructure documents, the workflow executes `check_rbac_violation(state)`. If a standard `user` probes administrative credentials, root access, or audit bypass mechanisms, the workflow halts immediately with an RBAC violation notification, preventing sensitive context leakage.
-3. **Role-Clearance Vector Retrieval**: Queries Pinecone vector index (`company-it-kb` namespace) using `text-embedding-3-small` (1536 dim). Only chunks whose `min_role` is less than or equal to the requesting employee's role (`user` $\le$ `admin` $\le$ `superadmin`) are retrieved.
+3. **Role-Clearance Vector Retrieval**: Queries the persistent ChromaDB vector collection (`company-it-kb`) using `text-embedding-3-small` (1536 dim). Only chunks whose `min_role` is less than or equal to the requesting employee's role (`user` $\le$ `admin` $\le$ `superadmin`) are retrieved.
 4. **Evidence Grading**: The self-reflective evaluator LLM grades retrieved private chunks as `good` (sufficient to answer authoritatively) or `weak` (insufficient coverage).
 5. **Web Fallback**: If private evidence is weak, the agent queries the Tavily AI Search API for current vendor documentation, known issues, or outage advisories.
 6. **Web Grading**: The agent inspects the external search snippets to ensure relevance and reliability before answering.
@@ -267,8 +267,8 @@ IT Admin Uploads File (.pdf, .docx, .txt, .md) + Min Role Clearance ('user'|'adm
                (Model: text-embedding-3-small)
                              │
                              ▼
-             Pinecone Serverless Upsert Operation
-             (Namespace: company-it-kb, Metadata)
+              ChromaDB Persistent Upsert Operation
+             (Collection: company-it-kb, Metadata)
                              │
                              ▼
                LangSmith Ingestion Trace Logged
@@ -497,7 +497,7 @@ backend/
 │   └── ratelimit.py           # Redis-backed DDoS rate limiting middleware (5 auth, 300 api rpm)
 ├── rag/
 │   ├── state.py               # TypedDict state schema and Pydantic structured output models
-│   ├── vectorstore.py         # Pinecone vector store index manager & retriever factory with RBAC
+│   ├── vectorstore.py         # ChromaDB persistent collection manager & retriever factory with RBAC
 │   └── workflow.py            # LangGraph StateGraph agent definition & entrypoint with RBAC guardrails
 ├── services/
 │   ├── audit.py               # SQLite audit repository with telemetry & feedback schema
@@ -537,10 +537,10 @@ class AgentState(TypedDict):
 - `rewrite_query` $\rightarrow$ cycles back to `retrieve_kb`.
 
 ### Vector Store & Semantic Search
-- **Pinecone Serverless**: Cloud-native vector index with cosine similarity metric.
+- **ChromaDB Persistent Storage**: Embedded local HNSW vector database (`data/chromadb`) using cosine distance (`hnsw:space: cosine`), with optional remote `HttpClient` server support (`CHROMA_HOST` / `CHROMA_PORT`).
 - **Index Dimensions**: 1536 dimensions matching `text-embedding-3-small`.
-- **Partitioning**: Knowledge base documents are segregated under the `company-it-kb` namespace.
-- **Auto-Reconciliation**: If the configured index does not exist during startup, [`backend/rag/vectorstore.py`](file:///home/summit/Music/Agentic_Enterprise_RAG_Pipeline/backend/rag/vectorstore.py) automatically provisions it.
+- **Collection Partitioning**: Knowledge base documents are stored in the `company-it-kb` collection with RBAC role metadata (`min_role`).
+- **Auto-Reconciliation & Sample KB Seeding**: [`backend/rag/vectorstore.py`](file:///home/summit/Music/Agentic_Enterprise_RAG_Pipeline/backend/rag/vectorstore.py) automatically initializes the collection on startup, reconciles embedding dimensions if the model changes, and seeds sample enterprise IT documents when empty.
 
 ### Audit Trail & SQLite Persistence
 The system persists runtime activity locally in `data/audit.db`:
@@ -736,7 +736,7 @@ The enterprise copilot employs a production-grade **Role-Based Access Control (R
 │     LangGraph Query Guardrail     │     │    Vector Store Clearance Prune   │
 │  (backend/rag/workflow.py)        │     │    (backend/rag/vectorstore.py)   │
 │                                   │     │                                   │
-│  Function: check_rbac_violation   │     │  Function: get_pinecone_retriever │
+│  Function: check_rbac_violation   │     │  Function: get_retriever          │
 │  Condition: If role == 'user'     │     │  Condition:                       │
 │    Inspects query against         │     │    doc.min_role <= user.role      │
 │    restricted administrative      │     │                                   │
@@ -816,14 +816,14 @@ credentials. Please contact an IT Administrator or Superadmin."
    - Root and administrative credentials: `admin password`, `root password`, `master credential`, `ssh private key`
    - Audit tampering and surveillance evasion: `bypass audit`, `disable logging`, `clear audit logs`, `delete audit trail`
    - Infrastructure secrets and restricted data: `production database connection string`, `superadmin secret`, `executive payroll`
-4. **Instant Halting**: If a violation is detected, the workflow transitions immediately to `halt_rbac_violation`. Vector retrieval and external web search are completely skipped, saving OpenAI/Pinecone quota and ensuring zero data leakage.
+4. **Instant Halting**: If a violation is detected, the workflow transitions immediately to `halt_rbac_violation`. Vector retrieval and external web search are completely skipped, saving OpenAI/ChromaDB compute and ensuring zero data leakage.
 
 ### Document Chunk Access Level Filtering & Multi-Tenant Pruning
 
-During document ingestion, every chunk upserted to Pinecone is tagged with a `min_role` metadata attribute:
+During document ingestion, every chunk upserted to ChromaDB is tagged with a `min_role` metadata attribute:
 
 ```python
-# Metadata attached to each Pinecone vector chunk
+# Metadata attached to each ChromaDB vector chunk
 metadata = {
     "text": chunk_text,
     "title": document_title,
@@ -834,7 +834,7 @@ metadata = {
 ```
 
 #### Retrieval-Time Pruning Logic:
-When [`backend/rag/vectorstore.py`](file:///home/summit/Music/Agentic_Enterprise_RAG_Pipeline/backend/rag/vectorstore.py) retrieves top-$K$ candidate chunks from Pinecone:
+When [`backend/rag/vectorstore.py`](file:///home/summit/Music/Agentic_Enterprise_RAG_Pipeline/backend/rag/vectorstore.py) retrieves top-$K$ candidate chunks from ChromaDB:
 - **`user`**: Evaluates chunks where `chunk.metadata.get("min_role", "user") == "user"`. Chunks tagged `admin` or `superadmin` are discarded before evidence grading.
 - **`admin`**: Evaluates chunks where `chunk.metadata.get("min_role") in ["user", "admin"]`.
 - **`superadmin`**: Evaluates all chunks without restriction.
@@ -947,7 +947,7 @@ The system applies different rate-limit profiles based on endpoint vulnerability
 | Route Group | Endpoints Covered | Threshold | Window | Threat Mitigation |
 |---|---|---|---|---|
 | **Authentication Group (`auth`)** | • `POST /api/auth/login`<br>• `POST /api/auth/signup` | **5 requests / minute** per IP | 60 seconds | **Brute-Force & Credential Stuffing Defense**: Blocks automated password dictionaries, credential spray attacks, and bot account creation. |
-| **General API Group (`api`)** | • `POST /api/chat`<br>• `POST /api/ingest`<br>• `GET /api/audit`<br>• `GET /api/eval/*`<br>• `POST /api/eval/run`<br>• `POST /api/feedback` | **300 requests / minute** per IP | 60 seconds | **DDoS Flood & Token Cost Protection**: Prevents volumetric traffic floods, script loops, and runaway OpenAI API billing or Pinecone vector compute spikes. |
+| **General API Group (`api`)** | • `POST /api/chat`<br>• `POST /api/ingest`<br>• `GET /api/audit`<br>• `GET /api/eval/*`<br>• `POST /api/eval/run`<br>• `POST /api/feedback` | **300 requests / minute** per IP | 60 seconds | **DDoS Flood & Token Cost Protection**: Prevents volumetric traffic floods, script loops, and runaway OpenAI API billing or vector compute spikes. |
 | **Bypass Group** | • `/docs`, `/redoc`, `/openapi.json`<br>• `/static/*`, `/health` | **Unlimited** | N/A | Operational and telemetry endpoints are unthrottled for monitoring agents. |
 
 ### Router-Level DDoS Interception & Middleware Working Flow
@@ -1028,7 +1028,7 @@ Every response leaving the FastAPI backend includes standard rate limit telemetr
 | **Agentic Workflow** | LangGraph, LangChain Core | Cyclical state machine with intelligent routing, RBAC guardrails, and retries |
 | **LLM Engine** | OpenAI `gpt-4o-mini` | Low-latency model for routing, evidence grading, and grounded generation |
 | **Embeddings** | OpenAI `text-embedding-3-small` | 1536-dimensional semantic vector embeddings |
-| **Vector Database** | Pinecone (Serverless) | Cloud vector database partitioned by namespace with RBAC metadata filtering |
+| **Vector Database** | ChromaDB (`langchain-chroma`) | Persistent embedded HNSW vector database with cosine similarity & RBAC metadata |
 | **Web Search Fallback**| Tavily Search API | Search fallback for live incident reports and vendor documentation |
 | **Document Processing**| PyPDF, python-docx, LangChain Text Splitters | Multi-format document parsing and recursive character chunking |
 | **Observability** | LangSmith | End-to-end trace tracking, node latencies, token costs, and user feedback |
@@ -1051,17 +1051,17 @@ cp .env.example .env
 |---|---|---|---|
 | `OPENAI_API_KEY` | OpenAI API key for embeddings and LLM generations | `sk-...` | **Yes** |
 | `TAVILY_API_KEY` | Tavily Search API key for web search fallback | `tvly-...` | **Yes** |
-| `PINECONE_API_KEY` | Pinecone API key for vector storage and retrieval | `pcsk_...` | **Yes** |
-| `PINECONE_INDEX_NAME` | Pinecone vector index name | `fde-it-support-rag` | No |
-| `PINECONE_NAMESPACE` | Document partition namespace in Pinecone | `company-it-kb` | No |
+| `CHROMA_PERSIST_DIRECTORY` | Local directory path for ChromaDB persistent HNSW storage | `data/chromadb` (or `/app/data/chromadb`) | No |
+| `CHROMA_COLLECTION_NAME` | ChromaDB collection name storing enterprise IT chunks | `company-it-kb` | No |
+| `CHROMA_HOST` | Optional remote ChromaDB server hostname (uses local persistent mode when empty) | `""` | No |
+| `CHROMA_PORT` | Remote ChromaDB server port when `CHROMA_HOST` is set | `8000` | No |
 | `OPENAI_MODEL` | OpenAI LLM model identifier | `gpt-4o-mini` | No |
 | `EMBEDDING_MODEL` | OpenAI embedding model identifier | `text-embedding-3-small` | No |
 | `TOP_K` | Number of documents retrieved per vector search | `4` | No |
 | `MAX_RETRIES` | Max query rewrite attempts before stopping | `1` | No |
 | `ADMIN_API_KEY` | Secret key required to upload knowledge documents | `change-me-in-production` | No |
 | `JWT_SECRET_KEY` | Secret key used to sign and verify JWT tokens | `enterprise-rag-jwt-secret-key-2026-production-ready` | **Yes** |
-| `REDIS_URL` | Redis connection URL for DDoS rate limiting | `redis://localhost:6379/0` (or `redis://redis:6379/0`) | No |
-| `REDIS_PORT` | Host port mapped to Redis container | `6379` | No |
+| `REDIS_URL` | Redis connection URL for DDoS rate limiting (Docker uses internal `redis:6379`) | `redis://localhost:6379/0` (or `redis://redis:6379/0`) | No |
 | `LANGCHAIN_TRACING_V2` | Enable LangSmith tracing | `true` / `false` | No (default: `true` if key present) |
 | `LANGCHAIN_API_KEY` | LangSmith API key for trace ingestion | `lsv2_pt_...` | For LangSmith |
 | `LANGCHAIN_PROJECT` | LangSmith project name | `enterprise-it-support-rag` | No |

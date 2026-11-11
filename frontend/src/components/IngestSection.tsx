@@ -110,13 +110,13 @@ export function IngestSection({ onGoToChat }: IngestSectionProps) {
           <div>
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-100 dark:bg-indigo-950/80 border border-indigo-200/80 dark:border-indigo-800/80 text-indigo-700 dark:text-indigo-300 mb-3">
               <Database className="w-3.5 h-3.5" />
-              <span>Pinecone Vector Store Pipeline</span>
+              <span>ChromaDB Vector Store Pipeline</span>
             </div>
             <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Knowledge Base Ingestion
             </h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Upload enterprise IT policies, runbooks, and guides to be vectorized into Pinecone for autonomous Copilot retrieval.
+              Upload enterprise IT policies, runbooks, and guides to be vectorized into ChromaDB for autonomous Copilot retrieval.
             </p>
           </div>
 
@@ -257,7 +257,7 @@ export function IngestSection({ onGoToChat }: IngestSectionProps) {
               </div>
               <div className="p-3 rounded-xl bg-white/70 dark:bg-slate-900/60 border border-emerald-100 dark:border-emerald-900/40">
                 <span className="text-[11px] text-slate-500 uppercase tracking-wider flex items-center gap-1">
-                  <Database className="w-3 h-3 text-purple-500" /> Pinecone Vectors
+                  <Database className="w-3 h-3 text-purple-500" /> ChromaDB Vectors
                 </span>
                 <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">{result.ids_created} vector IDs</span>
               </div>
@@ -286,7 +286,7 @@ export function IngestSection({ onGoToChat }: IngestSectionProps) {
             {loading ? (
               <>
                 <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>Chunking & Indexing into Pinecone...</span>
+                <span>Chunking & Indexing into ChromaDB...</span>
               </>
             ) : (
               <>

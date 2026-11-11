@@ -1,5 +1,6 @@
 import os
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 # Force polling for watchfiles on Linux systems to prevent inotify instance exhaustion (os error 24)
@@ -25,6 +26,7 @@ try:
     from backend.core.config import get_settings, BASE_DIR
     from backend.core.logging import configure_logging
     from backend.core.ratelimit import RateLimitMiddleware
+    from backend.rag.vectorstore import seed_sample_kb_if_empty
     from backend.services.audit import init_db
     from backend.services.observability import setup_langsmith
     from backend.services.evaluation import init_eval_db
@@ -34,6 +36,7 @@ except ImportError:
     from core.config import get_settings, BASE_DIR
     from core.logging import configure_logging
     from core.ratelimit import RateLimitMiddleware
+    from rag.vectorstore import seed_sample_kb_if_empty
     from services.audit import init_db
     from services.observability import setup_langsmith
     from services.evaluation import init_eval_db
@@ -47,6 +50,14 @@ init_eval_db()
 init_auth_db()
 setup_langsmith()
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Initialize ChromaDB collection and seed sample enterprise IT docs if empty."""
+    seed_sample_kb_if_empty()
+    yield
+
+
 # OpenAPI / Swagger Tags Metadata
 tags_metadata = [
     {
@@ -59,7 +70,7 @@ tags_metadata = [
     },
     {
         "name": "Knowledge Ingestion",
-        "description": "Endpoints for uploading, chunking, and indexing enterprise IT documents into Pinecone vector database.",
+        "description": "Endpoints for uploading, chunking, and indexing enterprise IT documents into ChromaDB vector database.",
     },
     {
         "name": "Audit & Monitoring",
@@ -81,19 +92,20 @@ app = FastAPI(
     description="""
 # Enterprise IT Support Agentic RAG Copilot API 🚀
 
-An autonomous, self-reflective enterprise IT support agent built with **FastAPI**, **LangGraph**, **Pinecone**, and **OpenAI**.
+An autonomous, self-reflective enterprise IT support agent built with **FastAPI**, **LangGraph**, **ChromaDB**, and **OpenAI**.
 
 ---
 
 ### Core Architecture & Workflow
 1. **Intelligent Router**: Directs greetings/chitchat to direct LLM response, and IT inquiries to the private Knowledge Base.
-2. **Private Knowledge Base Retrieval**: Retrieves high-relevance chunks from Pinecone.
+2. **Private Knowledge Base Retrieval**: Retrieves high-relevance chunks from ChromaDB.
 3. **Self-Reflective Evidence Grading**: LLM grader assesses whether private KB chunks are sufficient.
 4. **Web Search Fallback**: Automatically invokes Tavily search if internal knowledge is insufficient.
 5. **Adaptive Query Rewriting**: Rewrites queries with technical keywords and retries retrieval up to max retries.
 6. **Audit Trail**: Every request, routing decision, and execution trace is recorded in SQLite.
     """,
     version="1.0.0",
+    lifespan=lifespan,
     openapi_tags=tags_metadata,
     docs_url="/docs",
     redoc_url="/redoc",

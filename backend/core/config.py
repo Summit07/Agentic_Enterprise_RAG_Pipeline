@@ -9,9 +9,10 @@ class Settings(BaseSettings):
     app_env: str = "development"
     openai_api_key: str = ""
     tavily_api_key: str = ""
-    pinecone_api_key: str = ""
-    pinecone_index_name: str = "fde-it-support-rag"
-    pinecone_namespace: str = "company-it-kb"
+    chroma_persist_directory: str = str(BASE_DIR / "data" / "chromadb")
+    chroma_collection_name: str = "company-it-kb"
+    chroma_host: str = ""
+    chroma_port: int = 8000
     embedding_model: str = "text-embedding-3-small"
     openai_model: str = "gpt-4o-mini"
     top_k: int = 4

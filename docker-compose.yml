@@ -12,16 +12,17 @@ services:
       - APP_ENV=${APP_ENV:-production}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - TAVILY_API_KEY=${TAVILY_API_KEY:-}
-      - PINECONE_API_KEY=${PINECONE_API_KEY:-}
-      - PINECONE_INDEX_NAME=${PINECONE_INDEX_NAME:-fde-it-support-rag}
-      - PINECONE_NAMESPACE=${PINECONE_NAMESPACE:-company-it-kb}
+      - CHROMA_PERSIST_DIRECTORY=${CHROMA_PERSIST_DIRECTORY:-/app/data/chromadb}
+      - CHROMA_COLLECTION_NAME=${CHROMA_COLLECTION_NAME:-company-it-kb}
+      - CHROMA_HOST=${CHROMA_HOST:-}
+      - CHROMA_PORT=${CHROMA_PORT:-8000}
       - EMBEDDING_MODEL=${EMBEDDING_MODEL:-text-embedding-3-small}
       - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
       - TOP_K=${TOP_K:-4}
       - MAX_RETRIES=${MAX_RETRIES:-1}
       - ADMIN_API_KEY=${ADMIN_API_KEY:-change-me}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-enterprise-rag-jwt-secret-key-2026-production-ready}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - REDIS_URL=redis://redis:6379/0
       - PYTHONUNBUFFERED=1
       # LangSmith Observability
       - LANGCHAIN_TRACING_V2=${LANGCHAIN_TRACING_V2:-false}
@@ -80,8 +81,8 @@ services:
     image: redis:7-alpine
     container_name: enterprise-rag-redis
     restart: unless-stopped
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
+    expose:
+      - "6379"
     volumes:
       - redis-data:/data
     healthcheck:
